@@ -2,12 +2,15 @@ import logging
 from fastapi import FastAPI, HTTPException, Request
 from fastapi.middleware.cors import CORSMiddleware
 
+from .capability_registry import get_capability_registry
 from .config import get_settings
 from .guardian import guardian_service
 from .live_token import mint_live_token
 from .planner import build_planner, new_request_id
 from .schemas import (
     AddMemberRequest,
+    CapabilityListResponse,
+    CapabilityResponse,
     CreateFamilyRequest,
     CreateFamilyResponse,
     FamilyMessageRequest,
@@ -28,7 +31,7 @@ logger = logging.getLogger(__name__)
 app = FastAPI(
     title=settings.app_name,
     version="0.1.0",
-    description="Voice-first action planning and family safety API for Kural.",
+    description="Extensible voice operating system runtime for Kural.",
 )
 
 app.add_middleware(
@@ -43,6 +46,14 @@ app.add_middleware(
 @app.get("/health")
 async def health() -> dict[str, str]:
     return {"status": "ok", "service": "kural-api", "environment": settings.app_env}
+
+
+@app.get(f"{settings.api_prefix}/capabilities", response_model=CapabilityListResponse)
+async def list_capabilities() -> CapabilityListResponse:
+    registry = get_capability_registry()
+    return CapabilityListResponse(
+        capabilities=[CapabilityResponse(**capability) for capability in registry.describe()]
+    )
 
 
 @app.post(f"{settings.api_prefix}/plan", response_model=PlanResponse)
@@ -94,7 +105,7 @@ async def create_family(payload: CreateFamilyRequest) -> CreateFamilyResponse:
     return CreateFamilyResponse(family_id=family.family_id)
 
 
-@app.post(f"{settings.api_prefix}/families/{{family_id}}/members", response_model=MemberResponse)
+@app.post(f"{settings.api_prefix}/families/{family_id}/members", response_model=MemberResponse)
 async def add_family_member(family_id: str, payload: AddMemberRequest) -> MemberResponse:
     try:
         member = guardian_service.add_member(
@@ -125,11 +136,8 @@ async def register_device(payload: RegisterDeviceRequest) -> dict[str, str]:
         raise HTTPException(status_code=404, detail=str(exc)) from exc
 
 
-@app.post(f"{settings.api_prefix}/families/{{family_id}}/messages", response_model=FamilyMessageResponse)
-async def send_family_message(
-    family_id: str,
-    payload: FamilyMessageRequest,
-) -> FamilyMessageResponse:
+@app.post(f"{settings.api_prefix}/families/{family_id}/messages", response_model=FamilyMessageResponse)
+async def send_family_message(family_id: str, payload: FamilyMessageRequest) -> FamilyMessageResponse:
     try:
         message = guardian_service.send_message(
             family_id=family_id,
@@ -137,8 +145,6 @@ async def send_family_message(
             recipient_member_id=payload.recipient_member_id,
             text=payload.text,
         )
-        # Push-provider delivery is intentionally a separate adapter.
-        # The Android recipient will eventually receive this via FCM.
         logger.info(
             "Queued family message=%s family=%s sender=%s recipient=%s",
             message.message_id,
@@ -189,7 +195,7 @@ async def create_guardian_event(payload: GuardianEventRequest) -> GuardianEventR
         raise HTTPException(status_code=404, detail=str(exc)) from exc
 
 
-@app.get(f"{settings.api_prefix}/families/{{family_id}}/guardian-events", response_model=list[GuardianEventResponse])
+@app.get(f"{settings.api_prefix}/families/{family_id}/guardian-events", response_model=list[GuardianEventResponse])
 async def list_guardian_events(family_id: str) -> list[GuardianEventResponse]:
     try:
         events = guardian_service.list_events(family_id)
