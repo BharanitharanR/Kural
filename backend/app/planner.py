@@ -86,64 +86,6 @@ def validate_plan(plan: PlanResponse, request: PlanRequest) -> PlanResponse:
     return plan
 
 
-class GeminiPlanner:
-    name = "gemini"
-
-    def __init__(self, settings: Settings):
-        if not settings.gemini_api_key:
-            raise ValueError("GEMINI_API_KEY is required when planner provider is gemini")
-        self.client = genai.Client(api_key=settings.gemini_api_key)
-        self.model = settings.gemini_model
-
-    async def plan(self, request: PlanRequest, request_id: str) -> PlanResponse:
-        context = {
-            "user_text": request.text,
-            "language_hint": request.language,
-            "locale": request.locale,
-            "relationship_labels_available_on_device": list(request.relationships.keys()),
-            "available_tools": [tool.value for tool in request.available_tools] if request.available_tools else [a.value for a in ActionName],
-        }
-        schema = {
-            "type": "OBJECT",
-            "properties": {
-                "spoken_response": {"type": "STRING"},
-                "actions": {
-                    "type": "ARRAY",
-                    "items": {
-                        "type": "OBJECT",
-                        "properties": {
-                            "name": {"type": "STRING", "enum": [a.value for a in ActionName]},
-                            "arguments": {"type": "OBJECT"},
-                            "requires_confirmation": {"type": "BOOLEAN"},
-                        },
-                        "required": ["name", "arguments", "requires_confirmation"],
-                    },
-                },
-                "needs_clarification": {"type": "BOOLEAN"},
-                "clarification_question": {"type": "STRING", "nullable": True},
-                "safety_notes": {"type": "ARRAY", "items": {"type": "STRING"}},
-            },
-            "required": ["spoken_response", "actions", "needs_clarification", "safety_notes"],
-        }
-        response = await self.client.aio.models.generate_content(
-            model=self.model,
-            contents=json.dumps(context, ensure_ascii=False),
-            config=types.GenerateContentConfig(
-                system_instruction="Return the requested Kural action plan as JSON.",
-                response_mime_type="application/json",
-                response_schema=schema,
-                temperature=0.1,
-            ),
-        )
-        try:
-            payload = json.loads(response.text or "{}")
-            result = PlanResponse.model_validate({**payload, "request_id": request_id, "provider": self.name})
-            return validate_plan(result, request)
-        except (json.JSONDecodeError, ValidationError, TypeError) as exc:
-            logger.exception("Gemini returned an invalid action plan")
-            raise ValueError("The planner returned an invalid action plan. Please retry.") from exc
-
-
 _adk_planner: ADKPlanner | None = None
 
 
