@@ -3,9 +3,23 @@ from fastapi import FastAPI, HTTPException, Request
 from fastapi.middleware.cors import CORSMiddleware
 
 from .config import get_settings
+from .guardian import guardian_service
 from .live_token import mint_live_token
 from .planner import build_planner, new_request_id
-from .schemas import LiveTokenResponse, PlanRequest, PlanResponse
+from .schemas import (
+    AddMemberRequest,
+    CreateFamilyRequest,
+    CreateFamilyResponse,
+    FamilyMessageRequest,
+    FamilyMessageResponse,
+    GuardianEventRequest,
+    GuardianEventResponse,
+    LiveTokenResponse,
+    MemberResponse,
+    PlanRequest,
+    PlanResponse,
+    RegisterDeviceRequest,
+)
 
 settings = get_settings()
 logging.basicConfig(level=logging.INFO)
@@ -14,7 +28,7 @@ logger = logging.getLogger(__name__)
 app = FastAPI(
     title=settings.app_name,
     version="0.1.0",
-    description="Voice-first action planning API for Kural Android client.",
+    description="Voice-first action planning and family safety API for Kural.",
 )
 
 app.add_middleware(
@@ -71,3 +85,127 @@ async def create_live_token() -> LiveTokenResponse:
             status_code=502,
             detail="Unable to create a Gemini Live token right now",
         ) from exc
+
+
+@app.post(f"{settings.api_prefix}/families", response_model=CreateFamilyResponse)
+async def create_family(payload: CreateFamilyRequest) -> CreateFamilyResponse:
+    family = guardian_service.create_family(payload.name)
+    logger.info("Created family_id=%s owner=%s", family.family_id, payload.owner_user_id)
+    return CreateFamilyResponse(family_id=family.family_id)
+
+
+@app.post(f"{settings.api_prefix}/families/{{family_id}}/members", response_model=MemberResponse)
+async def add_family_member(family_id: str, payload: AddMemberRequest) -> MemberResponse:
+    try:
+        member = guardian_service.add_member(
+            family_id=family_id,
+            name=payload.name,
+            role=payload.role,
+            platform=payload.platform,
+            preferred_language=payload.preferred_language,
+        )
+        return MemberResponse(
+            member_id=member.member_id,
+            family_id=member.family_id,
+            name=member.name,
+            role=member.role,
+            platform=member.platform,
+            preferred_language=member.preferred_language,
+        )
+    except ValueError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+
+
+@app.post(f"{settings.api_prefix}/devices/register")
+async def register_device(payload: RegisterDeviceRequest) -> dict[str, str]:
+    try:
+        member = guardian_service.register_device(payload.member_id, payload.push_token)
+        return {"member_id": member.member_id, "status": "registered"}
+    except ValueError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+
+
+@app.post(f"{settings.api_prefix}/families/{{family_id}}/messages", response_model=FamilyMessageResponse)
+async def send_family_message(
+    family_id: str,
+    payload: FamilyMessageRequest,
+) -> FamilyMessageResponse:
+    try:
+        message = guardian_service.send_message(
+            family_id=family_id,
+            sender_member_id=payload.sender_member_id,
+            recipient_member_id=payload.recipient_member_id,
+            text=payload.text,
+        )
+        # Push-provider delivery is intentionally a separate adapter.
+        # The Android recipient will eventually receive this via FCM.
+        logger.info(
+            "Queued family message=%s family=%s sender=%s recipient=%s",
+            message.message_id,
+            family_id,
+            payload.sender_member_id,
+            payload.recipient_member_id,
+        )
+        return FamilyMessageResponse(
+            message_id=message.message_id,
+            status=message.status,
+            created_at=message.created_at,
+        )
+    except ValueError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+
+
+@app.post(f"{settings.api_prefix}/guardian/events", response_model=GuardianEventResponse)
+async def create_guardian_event(payload: GuardianEventRequest) -> GuardianEventResponse:
+    try:
+        event = guardian_service.create_guardian_event(
+            family_id=payload.family_id,
+            parent_member_id=payload.parent_member_id,
+            severity=payload.severity,
+            category=payload.category,
+            summary=payload.summary,
+            recommended_action=payload.recommended_action,
+            source_type=payload.source_type,
+        )
+        logger.info(
+            "Created guardian event=%s family=%s severity=%s category=%s",
+            event.event_id,
+            event.family_id,
+            event.severity,
+            event.category,
+        )
+        return GuardianEventResponse(
+            event_id=event.event_id,
+            family_id=event.family_id,
+            parent_member_id=event.parent_member_id,
+            severity=event.severity,
+            category=event.category,
+            summary=event.summary,
+            recommended_action=event.recommended_action,
+            source_type=event.source_type,
+            created_at=event.created_at,
+        )
+    except ValueError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+
+
+@app.get(f"{settings.api_prefix}/families/{{family_id}}/guardian-events", response_model=list[GuardianEventResponse])
+async def list_guardian_events(family_id: str) -> list[GuardianEventResponse]:
+    try:
+        events = guardian_service.list_events(family_id)
+        return [
+            GuardianEventResponse(
+                event_id=event.event_id,
+                family_id=event.family_id,
+                parent_member_id=event.parent_member_id,
+                severity=event.severity,
+                category=event.category,
+                summary=event.summary,
+                recommended_action=event.recommended_action,
+                source_type=event.source_type,
+                created_at=event.created_at,
+            )
+            for event in events
+        ]
+    except ValueError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
