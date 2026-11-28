@@ -11,7 +11,7 @@ Kural Android app (speech/text transcript)
         v
 Kural API (FastAPI)
         |
-        +-- Gemini planner (when GEMINI_API_KEY is configured)
+        +-- Google Agent Development Kit (ADK) agent using Gemini when GEMINI_API_KEY is configured
         |
         +-- Mock planner (local development / no-key fallback)
         |
@@ -51,7 +51,7 @@ uvicorn app.main:app --reload --host 0.0.0.0 --port 8000
 
 ## Configuration
 
-See the root `.env.example`. Set `PLANNER_PROVIDER=mock` for deterministic local tests, `gemini` to require Gemini, or `auto` to use Gemini when a key exists and otherwise fall back to mock.
+See the root `.env.example`. Set `PLANNER_PROVIDER=mock` for deterministic local tests, `adk`/`google-adk` to require Google ADK + Gemini, or `auto` to use ADK + Gemini when a key exists and otherwise fall back to mock.
 
 ## API
 
