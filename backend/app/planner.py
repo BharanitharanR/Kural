@@ -2,11 +2,10 @@ import json
 import logging
 from typing import Protocol
 from uuid import uuid4
+from pydantic import ValidationError
 
 from google import genai
 from google.genai import types
-from pydantic import ValidationError
-
 from .config import Settings
 from .schemas import ActionName, PlanRequest, PlanResponse, PlannedAction
 
@@ -96,6 +95,33 @@ class MockPlanner:
             clarification_question="Please try: take a photo and send it to my son.",
             safety_notes=["Mock planner supports the photo-to-relationship demonstration only."],
         )
+
+
+def validate_plan(plan: PlanResponse, request: PlanRequest) -> PlanResponse:
+    """Apply server-side policy to untrusted model output before returning it."""
+    allowed = set(request.available_tools or list(ActionName))
+    safe_actions: list[PlannedAction] = []
+    allowed_relationships = {"son", "daughter", "mother", "father", "wife", "husband", "doctor", "emergency_contact"}
+    for action in plan.actions:
+        if action.name not in allowed:
+            continue
+        args = dict(action.arguments)
+        if action.name == ActionName.SEND_PHOTO:
+            relationship = args.get("recipient_relationship")
+            if relationship not in allowed_relationships:
+                continue
+            args = {"recipient_relationship": relationship, "photo_source": "latest_capture"}
+            safe_actions.append(PlannedAction(name=action.name, arguments=args, requires_confirmation=True))
+        elif action.name == ActionName.SHARE_TEXT:
+            if not isinstance(args.get("text"), str) or not args["text"].strip():
+                continue
+            safe_actions.append(PlannedAction(name=action.name, arguments=args, requires_confirmation=True))
+        elif action.name in {ActionName.CREATE_REMINDER, ActionName.NAVIGATE}:
+            safe_actions.append(PlannedAction(name=action.name, arguments=args, requires_confirmation=True))
+        else:
+            safe_actions.append(PlannedAction(name=action.name, arguments=args, requires_confirmation=action.requires_confirmation))
+    plan.actions = safe_actions
+    return plan
 
 
 class GeminiPlanner:
