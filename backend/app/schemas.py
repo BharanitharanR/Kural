@@ -60,6 +60,27 @@ class CapabilityListResponse(BaseModel):
     capabilities: list[CapabilityResponse]
 
 
+class HumanAPIMissionRequest(BaseModel):
+    goal: str = Field(min_length=1, max_length=2000)
+
+
+class HumanAPIApprovalRequest(BaseModel):
+    approved: bool
+
+
+class HumanAPIMissionResponse(BaseModel):
+    mission_id: str
+    status: str
+    goal: str
+    provider_name: str
+    provider_phone: str
+    provider_language: str
+    result: dict[str, Any] = Field(default_factory=dict)
+    transcript: list[dict[str, str]] = Field(default_factory=list)
+    approval_required: bool = True
+    approved: bool = False
+
+
 class MemberRole(StrEnum):
     PARENT = "parent"
     SON = "son"
