@@ -2,53 +2,14 @@ import json
 import logging
 from typing import Protocol
 from uuid import uuid4
+
 from pydantic import ValidationError
 
-from google import genai
-from google.genai import types
 from .config import Settings
 from .schemas import ActionName, PlanRequest, PlanResponse, PlannedAction
+from .adk_agent import ADKPlanner
 
 logger = logging.getLogger(__name__)
-
-SYSTEM_INSTRUCTION = """
-You are Kural, a voice-first phone assistant for people who may not know how to use apps.
-Convert the user's request into a concise, safe, structured action plan.
-Return JSON only, matching this schema:
-{
-  "spoken_response": "string",
-  "actions": [{"name": "capture_photo|send_photo|create_reminder|open_app|navigate|share_text",
-               "arguments": {}, "requires_confirmation": true}],
-  "needs_clarification": false,
-  "clarification_question": null,
-  "safety_notes": []
-}
-
-Rules:
-- Never claim an action has already happened. You only plan actions.
-- Use only the listed action names and arguments supported below.
-- A photo request like "take a photo and send it to my son" must produce capture_photo
-  followed by send_photo. For send_photo, arguments may include recipient_relationship="son";
-  do not invent contact names, phone numbers, or contact IDs.
-- Mark send_photo, sharing, navigation to a destination, and reminders as requiring
-  confirmation. capture_photo itself does not require a separate confirmation when it
-  is part of a user-requested photo-and-send workflow.
-- Never infer consent for sending, posting, purchasing, deleting, calling emergency services,
-  or sharing sensitive data. Ask for clarification when the target or content is unclear.
-- Resolve relationship labels from context only as hints. The device resolves actual contacts.
-- Prefer simple spoken language. Respect the input language; Tamil/Tanglish requests should
-  receive a Tamil/Tanglish-friendly spoken_response where possible.
-- If user asks to call someone, do not invent a call action. Ask them to use the device dialer.
-- Arguments:
-  capture_photo: {"purpose": "optional short description"}
-  send_photo: {"recipient_relationship": "son|daughter|mother|father|wife|husband|doctor|emergency_contact",
-               "photo_source": "latest_capture"}
-  create_reminder: {"title": "string", "when_text": "string"}
-  open_app: {"app_name": "string"}
-  navigate: {"destination": "string"}
-  share_text: {"text": "string", "recipient_relationship": "optional relationship"}
-"""
-
 
 class Planner(Protocol):
     name: str
@@ -168,7 +129,7 @@ class GeminiPlanner:
             model=self.model,
             contents=json.dumps(context, ensure_ascii=False),
             config=types.GenerateContentConfig(
-                system_instruction=SYSTEM_INSTRUCTION,
+                system_instruction="Return the requested Kural action plan as JSON.",
                 response_mime_type="application/json",
                 response_schema=schema,
                 temperature=0.1,
@@ -183,15 +144,59 @@ class GeminiPlanner:
             raise ValueError("The planner returned an invalid action plan. Please retry.") from exc
 
 
+_adk_planner: ADKPlanner | None = None
+
+
 def build_planner(settings: Settings) -> Planner:
+    global _adk_planner
     provider = settings.planner_provider.lower()
     if provider == "mock":
         return MockPlanner()
-    if provider == "gemini":
-        return GeminiPlanner(settings)
+    if provider in {"adk", "google-adk", "gemini"}:
+        if not settings.gemini_api_key:
+            raise ValueError("GEMINI_API_KEY is required when using Google ADK")
+        if _adk_planner is None:
+            _adk_planner = ADKPlanner()
+        return ADKPlannerAdapter(_adk_planner)
     if provider == "auto":
-        return GeminiPlanner(settings) if settings.gemini_api_key else MockPlanner()
+        if settings.gemini_api_key:
+            if _adk_planner is None:
+                _adk_planner = ADKPlanner()
+            return ADKPlannerAdapter(_adk_planner)
+        return MockPlanner()
     raise ValueError(f"Unsupported PLANNER_PROVIDER: {provider}")
+
+
+class ADKPlannerAdapter:
+    name = "google-adk"
+
+    def __init__(self, planner: ADKPlanner):
+        self.planner = planner
+
+    async def plan(self, request: PlanRequest, request_id: str) -> PlanResponse:
+        context = {
+            "user_text": request.text,
+            "language_hint": request.language,
+            "locale": request.locale,
+            "relationship_labels_available_on_device": list(request.relationships.keys()),
+            "available_tools": [tool.value for tool in request.available_tools]
+            if request.available_tools
+            else [a.value for a in ActionName],
+        }
+        prompt = (
+            "Create a Kural action plan for this request. Return only the required JSON.\n"
+            + json.dumps(context, ensure_ascii=False)
+        )
+        raw = await self.planner.plan(prompt, request_id)
+        try:
+            payload = json.loads(raw)
+            result = PlanResponse.model_validate(
+                {**payload, "request_id": request_id, "provider": self.name}
+            )
+            return validate_plan(result, request)
+        except (json.JSONDecodeError, ValidationError, TypeError) as exc:
+            logger.exception("ADK returned an invalid action plan")
+            raise ValueError("The ADK agent returned an invalid action plan. Please retry.") from exc
 
 
 def new_request_id() -> str:
