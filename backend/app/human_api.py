@@ -1,0 +1,146 @@
+from __future__ import annotations
+
+import asyncio
+from dataclasses import dataclass
+from datetime import datetime, timezone
+from uuid import uuid4
+
+
+@dataclass
+class MockProvider:
+    provider_id: str
+    name: str
+    phone: str
+    language: str = "hi-IN"
+
+
+@dataclass
+class Mission:
+    mission_id: str
+    status: str
+    goal: str
+    provider: MockProvider
+    result: dict
+    transcript: list[dict]
+    approval_required: bool = True
+    approved: bool = False
+
+
+class HumanAPIMissionRuntime:
+    """Deterministic Human API runtime used for the hackathon mock-call demo.
+
+    The mock simulates the same lifecycle that a real telephony adapter will use:
+    discover -> call -> converse -> extract -> await approval -> confirm.
+    """
+
+    def __init__(self) -> None:
+        self._missions: dict[str, Mission] = {}
+        self._providers = [
+            MockProvider(
+                provider_id="mechanic-demo-001",
+                name="Ravi Bike Service",
+                phone="+919999999999",
+            )
+        ]
+
+    def create(self, goal: str) -> Mission:
+        mission_id = str(uuid4())
+        provider = self._providers[0]
+        mission = Mission(
+            mission_id=mission_id,
+            status="DISCOVERING_PROVIDER",
+            goal=goal,
+            provider=provider,
+            result={},
+            transcript=[],
+        )
+        self._missions[mission_id] = mission
+        return mission
+
+    async def run_mock_call(self, mission_id: str) -> Mission:
+        mission = self._get(mission_id)
+        mission.status = "CONTACTING_PROVIDER"
+        await asyncio.sleep(0.05)
+
+        mission.status = "CONVERSATION"
+        mission.transcript.extend(
+            [
+                {
+                    "speaker": "kural",
+                    "language": "hi-IN",
+                    "text": (
+                        "नमस्ते, मैं कुरल हूँ, भारणी का AI असिस्टेंट। "
+                        "उनकी बाइक स्टार्ट नहीं हो रही है। क्या आप आज उनके घर आकर बाइक देख सकते हैं?"
+                    ),
+                },
+                {
+                    "speaker": "provider",
+                    "language": "hi-IN",
+                    "text": "हाँ, मैं शाम को छह बजे आ सकता हूँ।",
+                },
+                {
+                    "speaker": "kural",
+                    "language": "hi-IN",
+                    "text": "ठीक है। विज़िट का चार्ज कितना होगा?",
+                },
+                {
+                    "speaker": "provider",
+                    "language": "hi-IN",
+                    "text": (
+                        "दो सौ रुपये विज़िट चार्ज है। बाइक देखने के बाद ही रिपेयर का खर्च बता पाऊँगा।"
+                    ),
+                },
+            ]
+        )
+
+        await asyncio.sleep(0.05)
+        mission.status = "RESULT_EXTRACTED"
+        mission.result = {
+            "availability": "18:00",
+            "home_visit": True,
+            "visit_charge_inr": 200,
+            "repair_cost": "after inspection",
+            "language": "hi-IN",
+            "provider_name": mission.provider.name,
+        }
+
+        mission.status = "AWAITING_APPROVAL"
+        return mission
+
+    async def approve(self, mission_id: str) -> Mission:
+        mission = self._get(mission_id)
+        if mission.status != "AWAITING_APPROVAL":
+            raise ValueError(f"Mission is not awaiting approval: {mission.status}")
+
+        mission.approved = True
+        mission.status = "COMMITTING"
+        await asyncio.sleep(0.05)
+
+        mission.transcript.extend(
+            [
+                {
+                    "speaker": "kural",
+                    "language": "hi-IN",
+                    "text": "ठीक है, छह बजे आ जाइए। हम कन्फर्म कर रहे हैं।",
+                },
+                {
+                    "speaker": "provider",
+                    "language": "hi-IN",
+                    "text": "ठीक है, मैं छह बजे पहुँच जाऊँगा।",
+                },
+            ]
+        )
+        mission.status = "COMMITTED"
+        return mission
+
+    def get(self, mission_id: str) -> Mission:
+        return self._get(mission_id)
+
+    def _get(self, mission_id: str) -> Mission:
+        try:
+            return self._missions[mission_id]
+        except KeyError as exc:
+            raise ValueError(f"Mission not found: {mission_id}") from exc
+
+
+human_api_runtime = HumanAPIMissionRuntime()
