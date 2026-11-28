@@ -17,17 +17,26 @@ class Planner(Protocol):
     async def plan(self, request: PlanRequest, request_id: str) -> PlanResponse: ...
 
 
+RELATIONSHIP_ALIASES = {
+    "son": ("son", "paiyan", "magan", "மகன", "பையன", "beta"),
+    "daughter": ("daughter", "ponnu", "magal", "மகள", "பொண்ணு", "beti"),
+    "mother": ("mother", "amma", "அம்மா", "mom"),
+    "father": ("father", "appa", "அப்பா", "dad"),
+    "wife": ("wife", "manaivi", "மனைவி"),
+    "husband": ("husband", "kanavar", "கணவர"),
+}
+PHOTO_WORDS = ("photo", "picture", "foto", "pic", "போட்டோ", "புகைப்படம்", "படம்")
+SEND_WORDS = ("send", "anupp", "anupu", "அனுப்ப", "அனுப்பு", "அனுப்பி", "bhej")
+
+
 class MockPlanner:
     name = "mock"
 
     async def plan(self, request: PlanRequest, request_id: str) -> PlanResponse:
         text = request.text.lower()
-        if any(word in text for word in ("photo", "picture", "போட்டோ", "புகைப்படம்")) and any(
-            word in text for word in ("send", "அனுப்பு", "அனுப்பி")
-        ):
+        if any(word in text for word in PHOTO_WORDS) and any(word in text for word in SEND_WORDS):
             relationship = next(
-                (key for key in ("son", "daughter", "mother", "father", "wife", "husband")
-                 if key in text),
+                (rel for rel, aliases in RELATIONSHIP_ALIASES.items() if any(a in text for a in aliases)),
                 None,
             )
             if relationship is None:
@@ -39,9 +48,9 @@ class MockPlanner:
                 )
             result = PlanResponse(
                 request_id=request_id, provider=self.name,
-                spoken_response=f"I'll take a photo and prepare it to send to your {relationship}.",
+                spoken_response="சரி. Photo எடுக்கிறேன்.",
                 actions=[
-                    PlannedAction(name=ActionName.CAPTURE_PHOTO, arguments={"purpose": "photo requested by user"}),
+                    PlannedAction(name=ActionName.CAPTURE_PHOTO, arguments={}),
                     PlannedAction(
                         name=ActionName.SEND_PHOTO,
                         arguments={"recipient_relationship": relationship, "photo_source": "latest_capture"},
@@ -120,6 +129,7 @@ class ADKPlannerAdapter:
             "user_text": request.text,
             "language_hint": request.language,
             "locale": request.locale,
+            "current_local_time": (request.context or {}).get("now"),
             "relationship_labels_available_on_device": list(request.relationships.keys()),
             "available_tools": [tool.value for tool in request.available_tools]
             if request.available_tools

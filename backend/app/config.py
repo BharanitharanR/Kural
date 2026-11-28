@@ -7,7 +7,7 @@ class Settings(BaseSettings):
     app_env: str = "development"
     api_prefix: str = "/v1"
     gemini_api_key: str | None = None
-    gemini_model: str = "gemini-2.5-flash"
+    gemini_model: str = "gemini-3.8-flash"
     gemini_live_model: str = "gemini-3.8-live"
     planner_provider: str = "auto"  # auto | adk | google-adk | mock
     request_timeout_seconds: float = 30.0
