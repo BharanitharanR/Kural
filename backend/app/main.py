@@ -1,11 +1,12 @@
 import logging
-from fastapi import FastAPI, HTTPException, Request
+from fastapi import FastAPI, HTTPException, Request, WebSocket, WebSocketDisconnect
 from fastapi.middleware.cors import CORSMiddleware
 
 from .capability_registry import get_capability_registry
 from .config import get_settings
 from .guardian import guardian_service
 from .human_api import human_api_runtime
+from .exotel_voice import build_exotel_adapter
 from .live_token import mint_live_token
 from .planner import build_planner, new_request_id
 from .schemas import (
@@ -20,6 +21,7 @@ from .schemas import (
     GuardianEventResponse,
     HumanAPIApprovalRequest,
     HumanAPIMissionRequest,
+    HumanAPICallRequest,
     HumanAPIMissionResponse,
     LiveTokenResponse,
     MemberResponse,
@@ -134,6 +136,77 @@ async def create_mock_human_api_mission(
         mission.provider.name,
     )
     return _mission_response(mission)
+
+
+@app.post(
+    f"{settings.api_prefix}/missions/human-api/call",
+    response_model=HumanAPIMissionResponse,
+)
+async def create_real_human_api_call(
+    payload: HumanAPICallRequest,
+) -> HumanAPIMissionResponse:
+    try:
+        adapter = build_exotel_adapter(
+            api_key=settings.exotel_api_key,
+            api_token=settings.exotel_api_token,
+            account_sid=settings.exotel_account_sid,
+            exophone=settings.exotel_number,
+            public_base_url=settings.kural_public_url,
+            gemini_api_key=settings.gemini_api_key,
+            gemini_live_model=settings.gemini_live_model,
+        )
+        mission = human_api_runtime.create(payload.goal)
+        mission.provider.phone = payload.phone_number
+        mission.status = "CONTACTING_PROVIDER"
+        call = await adapter.start_call(mission.mission_id, payload.phone_number)
+        mission.result = {"call_sid": call["call_sid"], "call_status": call["status"]}
+        logger.info(
+            "Started real Human API call mission=%s call_sid=%s target=%s",
+            mission.mission_id,
+            call["call_sid"],
+            payload.phone_number,
+        )
+        return _mission_response(mission)
+    except ValueError as exc:
+        raise HTTPException(status_code=503, detail=str(exc)) from exc
+    except Exception as exc:
+        logger.exception("Unable to start Human API call")
+        raise HTTPException(status_code=502, detail="Unable to start the phone call") from exc
+
+
+@app.websocket(f"{settings.api_prefix}/missions/human-api/telephony/stream")
+async def human_api_telephony_stream(websocket: WebSocket) -> None:
+    mission_id = websocket.query_params.get("mission_id")
+    if not mission_id:
+        await websocket.close(code=1008, reason="mission_id is required")
+        return
+    try:
+        adapter = build_exotel_adapter(
+            api_key=settings.exotel_api_key,
+            api_token=settings.exotel_api_token,
+            account_sid=settings.exotel_account_sid,
+            exophone=settings.exotel_number,
+            public_base_url=settings.kural_public_url,
+            gemini_api_key=settings.gemini_api_key,
+            gemini_live_model=settings.gemini_live_model,
+        )
+        mission = human_api_runtime.get(mission_id)
+        mission.status = "CONVERSATION"
+        await adapter.bridge(websocket, mission_id)
+        mission.status = "CALL_COMPLETED"
+    except WebSocketDisconnect:
+        try:
+            human_api_runtime.get(mission_id).status = "CALL_COMPLETED"
+        except ValueError:
+            pass
+    except Exception:
+        logger.exception("Human API telephony bridge failed mission=%s", mission_id)
+        try:
+            human_api_runtime.get(mission_id).status = "CALL_FAILED"
+        except ValueError:
+            pass
+        if websocket.client_state.value != "DISCONNECTED":
+            await websocket.close(code=1011, reason="telephony bridge failed")
 
 
 @app.get(
