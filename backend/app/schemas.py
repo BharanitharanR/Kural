@@ -35,3 +35,9 @@ class PlanResponse(BaseModel):
     needs_clarification: bool = False
     clarification_question: str | None = None
     safety_notes: list[str] = Field(default_factory=list)
+
+
+class LiveTokenResponse(BaseModel):
+    token: str
+    model: str
+    expires_at: str
