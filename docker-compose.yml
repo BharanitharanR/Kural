@@ -1,0 +1,13 @@
+services:
+  kural-api:
+    build:
+      context: ./backend
+    container_name: kural-api
+    ports:
+      - "8000:8000"
+    environment:
+      APP_ENV: ${APP_ENV:-development}
+      PLANNER_PROVIDER: ${PLANNER_PROVIDER:-auto}
+      GEMINI_API_KEY: ${GEMINI_API_KEY:-}
+      GEMINI_MODEL: ${GEMINI_MODEL:-gemini-2.5-flash}
+    restart: unless-stopped
