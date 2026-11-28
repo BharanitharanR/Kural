@@ -3,6 +3,7 @@ os.environ["PLANNER_PROVIDER"] = "mock"
 
 from fastapi.testclient import TestClient
 from app.main import app
+import app.main as main_module
 
 client = TestClient(app)
 
@@ -27,3 +28,28 @@ def test_missing_recipient_asks_clarification():
     assert response.status_code == 200
     assert response.json()["needs_clarification"] is True
     assert response.json()["actions"] == []
+
+
+def test_live_token_requires_gemini_key(monkeypatch):
+    monkeypatch.setattr(main_module.settings, "gemini_api_key", None)
+    response = client.post("/v1/live-token")
+    assert response.status_code == 503
+    assert "GEMINI_API_KEY" in response.json()["detail"]
+
+
+def test_live_token_contract(monkeypatch):
+    async def fake_mint_live_token(api_key, model):
+        return {
+            "token": "auth_tokens/test-token",
+            "model": model,
+            "expires_at": "2026-11-29T00:30:00+00:00",
+        }
+
+    monkeypatch.setattr(main_module, "mint_live_token", fake_mint_live_token)
+    monkeypatch.setattr(main_module.settings, "gemini_api_key", "test-key")
+    monkeypatch.setattr(main_module.settings, "gemini_live_model", "gemini-3.8-live")
+
+    response = client.post("/v1/live-token")
+    assert response.status_code == 200
+    assert response.json()["token"] == "auth_tokens/test-token"
+    assert response.json()["model"] == "gemini-3.8-live"
