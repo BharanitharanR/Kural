@@ -76,7 +76,7 @@ class MockPlanner:
                     needs_clarification=True,
                     clarification_question="Who should receive the photo?",
                 )
-            return PlanResponse(
+            result = PlanResponse(
                 request_id=request_id, provider=self.name,
                 spoken_response=f"I'll take a photo and prepare it to send to your {relationship}.",
                 actions=[
@@ -88,6 +88,7 @@ class MockPlanner:
                     ),
                 ],
             )
+            return validate_plan(result, request)
         return PlanResponse(
             request_id=request_id, provider=self.name,
             spoken_response="I understood your request, but this demo planner does not support that action yet.",
@@ -175,11 +176,8 @@ class GeminiPlanner:
         )
         try:
             payload = json.loads(response.text or "{}")
-            # Apply request-level tool allowlist after parsing, never trust model output alone.
-            allowed = set(request.available_tools or list(ActionName))
-            payload["actions"] = [a for a in payload.get("actions", []) if a.get("name") in allowed]
             result = PlanResponse.model_validate({**payload, "request_id": request_id, "provider": self.name})
-            return result
+            return validate_plan(result, request)
         except (json.JSONDecodeError, ValidationError, TypeError) as exc:
             logger.exception("Gemini returned an invalid action plan")
             raise ValueError("The planner returned an invalid action plan. Please retry.") from exc
