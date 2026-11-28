@@ -5,6 +5,7 @@ from fastapi.middleware.cors import CORSMiddleware
 from .capability_registry import get_capability_registry
 from .config import get_settings
 from .guardian import guardian_service
+from .human_api import human_api_runtime
 from .live_token import mint_live_token
 from .planner import build_planner, new_request_id
 from .schemas import (
@@ -17,6 +18,9 @@ from .schemas import (
     FamilyMessageResponse,
     GuardianEventRequest,
     GuardianEventResponse,
+    HumanAPIApprovalRequest,
+    HumanAPIMissionRequest,
+    HumanAPIMissionResponse,
     LiveTokenResponse,
     MemberResponse,
     PlanRequest,
@@ -96,6 +100,71 @@ async def create_live_token() -> LiveTokenResponse:
             status_code=502,
             detail="Unable to create a Gemini Live token right now",
         ) from exc
+
+
+def _mission_response(mission) -> HumanAPIMissionResponse:
+    return HumanAPIMissionResponse(
+        mission_id=mission.mission_id,
+        status=mission.status,
+        goal=mission.goal,
+        provider_name=mission.provider.name,
+        provider_phone=mission.provider.phone,
+        provider_language=mission.provider.language,
+        result=mission.result,
+        transcript=mission.transcript,
+        approval_required=mission.approval_required,
+        approved=mission.approved,
+    )
+
+
+@app.post(
+    f"{settings.api_prefix}/missions/human-api/mock",
+    response_model=HumanAPIMissionResponse,
+)
+async def create_mock_human_api_mission(
+    payload: HumanAPIMissionRequest,
+) -> HumanAPIMissionResponse:
+    mission = human_api_runtime.create(payload.goal)
+    logger.info("Created Human API mission=%s", mission.mission_id)
+    mission = await human_api_runtime.run_mock_call(mission.mission_id)
+    logger.info(
+        "Mock Human API mission=%s status=%s provider=%s",
+        mission.mission_id,
+        mission.status,
+        mission.provider.name,
+    )
+    return _mission_response(mission)
+
+
+@app.get(
+    f"{settings.api_prefix}/missions/human-api/{{mission_id}}",
+    response_model=HumanAPIMissionResponse,
+)
+async def get_human_api_mission(mission_id: str) -> HumanAPIMissionResponse:
+    try:
+        return _mission_response(human_api_runtime.get(mission_id))
+    except ValueError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+
+
+@app.post(
+    f"{settings.api_prefix}/missions/human-api/{{mission_id}}/approval",
+    response_model=HumanAPIMissionResponse,
+)
+async def approve_human_api_mission(
+    mission_id: str,
+    payload: HumanAPIApprovalRequest,
+) -> HumanAPIMissionResponse:
+    try:
+        mission = human_api_runtime.get(mission_id)
+        if not payload.approved:
+            mission.status = "CANCELLED"
+            return _mission_response(mission)
+        mission = await human_api_runtime.approve(mission_id)
+        logger.info("Human API mission=%s approved and committed", mission_id)
+        return _mission_response(mission)
+    except ValueError as exc:
+        raise HTTPException(status_code=409, detail=str(exc)) from exc
 
 
 @app.post(f"{settings.api_prefix}/families", response_model=CreateFamilyResponse)
