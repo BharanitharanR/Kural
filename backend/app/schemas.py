@@ -43,6 +43,23 @@ class LiveTokenResponse(BaseModel):
     expires_at: str
 
 
+class CapabilityResponse(BaseModel):
+    id: str
+    name: str
+    description: str
+    version: str
+    type: str
+    input_schema: dict[str, Any]
+    output_schema: dict[str, Any]
+    permissions: list[str]
+    requires_confirmation: bool
+    supports_verification: bool
+
+
+class CapabilityListResponse(BaseModel):
+    capabilities: list[CapabilityResponse]
+
+
 class MemberRole(StrEnum):
     PARENT = "parent"
     SON = "son"
