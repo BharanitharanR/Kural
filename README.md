@@ -15,7 +15,7 @@ docker compose up --build
 
 - API health: http://localhost:8000/health
 - API docs: http://localhost:8000/docs
-- Planner: Gemini API (server-side) with deterministic mock fallback
+- Planner: Google ADK + Gemini (server-side) with deterministic mock fallback
 - Device execution: Android client only
 
 The backend creates action plans. The Android app owns camera/contact permissions, confirmation, and execution.
