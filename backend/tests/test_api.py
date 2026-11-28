@@ -104,3 +104,28 @@ def test_transient_errors_are_detected():
     outer.__cause__ = inner
     assert _is_transient(outer)
     assert not _is_transient(ValueError("400 INVALID_ARGUMENT"))
+
+
+def test_planner_falls_back_when_primary_is_busy(monkeypatch):
+    import asyncio
+    import app.adk_agent as adk
+
+    monkeypatch.setenv("GEMINI_MODEL", "primary")
+    monkeypatch.setenv("GEMINI_FALLBACK_MODELS", "backup")
+    planner = adk.ADKPlanner(call_timeout_seconds=1)
+    calls = []
+
+    async def fake_once(text, rid, runner):
+        model = runner.agent.model
+        calls.append(model)
+        if model == "primary":
+            raise RuntimeError("503 UNAVAILABLE high demand")
+        return '{"ok": true}'
+
+    async def no_sleep(_):
+        return None
+
+    monkeypatch.setattr(planner, "_plan_once", fake_once)
+    monkeypatch.setattr(adk.asyncio, "sleep", no_sleep)
+    assert asyncio.run(planner.plan("x", "r")) == '{"ok": true}'
+    assert calls == ["primary", "primary", "backup"]

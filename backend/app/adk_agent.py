@@ -114,43 +114,64 @@ OUTPUT_SCHEMA = {
 }
 
 
-def create_root_agent() -> Agent:
-    model = os.getenv("GEMINI_MODEL", "gemini-3.8-flash")
+def create_root_agent(model: str | None = None) -> Agent:
     return Agent(
         name="kural_planner",
-        model=model,
+        model=model or os.getenv("GEMINI_MODEL", "gemini-3.8-flash"),
         instruction=SYSTEM_INSTRUCTION,
         output_schema=OUTPUT_SCHEMA,
         output_key="kural_plan",
     )
 
 
+def planner_models() -> list[str]:
+    """Primary model, then fallbacks for when it is overloaded (GEMINI_FALLBACK_MODELS, comma-separated)."""
+    primary = os.getenv("GEMINI_MODEL", "gemini-3.8-flash")
+    fallbacks = os.getenv("GEMINI_FALLBACK_MODELS", "gemini-3.7-flash,gemini-3.5-flash")
+    models = [primary] + [m.strip() for m in fallbacks.split(",") if m.strip()]
+    return list(dict.fromkeys(models))
+
+
 class ADKPlanner:
     name = "google-adk"
 
-    def __init__(self):
-        self.agent = create_root_agent()
+    def __init__(self, call_timeout_seconds: float = 15.0):
         self.session_service = InMemorySessionService()
-        self.runner = Runner(
-            agent=self.agent,
-            app_name=APP_NAME,
-            session_service=self.session_service,
-        )
+        self.call_timeout_seconds = call_timeout_seconds
+        self.models = planner_models()
+        self.runners = {
+            model: Runner(agent=create_root_agent(model), app_name=APP_NAME, session_service=self.session_service)
+            for model in self.models
+        }
+        self.agent = self.runners[self.models[0]].agent
+        self.runner = self.runners[self.models[0]]
 
     async def plan(self, user_text: str, request_id: str) -> str:
-        """Plans once, retrying transient model overloads (503 UNAVAILABLE) with backoff."""
-        delays = [1.0, 2.0, 4.0]
-        for attempt in range(len(delays) + 1):
-            try:
-                return await self._plan_once(user_text, f"{request_id}-{attempt}")
-            except Exception as exc:  # ADK wraps model errors in its own exception types
-                if attempt == len(delays) or not _is_transient(exc):
-                    raise
-                logger.warning("Gemini busy (attempt %d), retrying in %.0fs", attempt + 1, delays[attempt])
-                await asyncio.sleep(delays[attempt])
-        raise RuntimeError("unreachable")
+        """Tries each model in turn (one quick retry each) when Gemini is overloaded, slow or returns nothing."""
+        last_error: BaseException | None = None
+        attempt = 0
+        for model in self.models:
+            for retry in range(2):
+                attempt += 1
+                try:
+                    return await asyncio.wait_for(
+                        self._plan_once(user_text, f"{request_id}-{attempt}", self.runners[model]),
+                        self.call_timeout_seconds,
+                    )
+                except asyncio.TimeoutError as exc:
+                    last_error = exc
+                    logger.warning("Gemini %s timed out after %.0fs", model, self.call_timeout_seconds)
+                    break  # a hung model is unlikely to recover in a second; move to the next model
+                except Exception as exc:  # ADK wraps model errors in its own exception types
+                    if not _is_transient(exc):
+                        raise
+                    last_error = exc
+                    logger.warning("Gemini %s busy (try %d)", model, retry + 1)
+                    await asyncio.sleep(1.0)
+        raise RuntimeError(f"All planner models unavailable: {self.models}") from last_error
 
-    async def _plan_once(self, user_text: str, request_id: str) -> str:
+    async def _plan_once(self, user_text: str, request_id: str, runner: Runner | None = None) -> str:
+        runner = runner or self.runner
         session_id = request_id
         await self.session_service.create_session(
             app_name=APP_NAME,
@@ -164,7 +185,7 @@ class ADKPlanner:
         )
 
         final_text = None
-        async for event in self.runner.run_async(
+        async for event in runner.run_async(
             user_id=USER_ID,
             session_id=session_id,
             new_message=message,
@@ -173,7 +194,8 @@ class ADKPlanner:
                 final_text = event.content.parts[0].text
 
         if not final_text:
-            raise RuntimeError("ADK returned no final response")
+            # Seen under load: a final event with no text. Treat like an overload so the next model is tried.
+            raise RuntimeError("503 UNAVAILABLE: ADK returned no final response")
 
         return final_text
 
