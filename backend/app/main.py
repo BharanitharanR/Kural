@@ -174,7 +174,7 @@ async def create_family(payload: CreateFamilyRequest) -> CreateFamilyResponse:
     return CreateFamilyResponse(family_id=family.family_id)
 
 
-@app.post(f"{settings.api_prefix}/families/{family_id}/members", response_model=MemberResponse)
+@app.post(f"{settings.api_prefix}/families/{{family_id}}/members", response_model=MemberResponse)
 async def add_family_member(family_id: str, payload: AddMemberRequest) -> MemberResponse:
     try:
         member = guardian_service.add_member(
@@ -205,7 +205,7 @@ async def register_device(payload: RegisterDeviceRequest) -> dict[str, str]:
         raise HTTPException(status_code=404, detail=str(exc)) from exc
 
 
-@app.post(f"{settings.api_prefix}/families/{family_id}/messages", response_model=FamilyMessageResponse)
+@app.post(f"{settings.api_prefix}/families/{{family_id}}/messages", response_model=FamilyMessageResponse)
 async def send_family_message(family_id: str, payload: FamilyMessageRequest) -> FamilyMessageResponse:
     try:
         message = guardian_service.send_message(
@@ -264,7 +264,7 @@ async def create_guardian_event(payload: GuardianEventRequest) -> GuardianEventR
         raise HTTPException(status_code=404, detail=str(exc)) from exc
 
 
-@app.get(f"{settings.api_prefix}/families/{family_id}/guardian-events", response_model=list[GuardianEventResponse])
+@app.get(f"{settings.api_prefix}/families/{{family_id}}/guardian-events", response_model=list[GuardianEventResponse])
 async def list_guardian_events(family_id: str) -> list[GuardianEventResponse]:
     try:
         events = guardian_service.list_events(family_id)
