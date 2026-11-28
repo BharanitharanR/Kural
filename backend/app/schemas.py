@@ -41,3 +41,86 @@ class LiveTokenResponse(BaseModel):
     token: str
     model: str
     expires_at: str
+
+
+class MemberRole(StrEnum):
+    PARENT = "parent"
+    SON = "son"
+    DAUGHTER = "daughter"
+    TRUSTED_CONTACT = "trusted_contact"
+
+
+class Platform(StrEnum):
+    ANDROID = "android"
+    IOS = "ios"
+
+
+class GuardianSeverity(StrEnum):
+    LOW = "low"
+    MEDIUM = "medium"
+    HIGH = "high"
+    CRITICAL = "critical"
+
+
+class CreateFamilyRequest(BaseModel):
+    name: str = Field(min_length=1, max_length=120)
+    owner_user_id: str = Field(min_length=1, max_length=128)
+
+
+class CreateFamilyResponse(BaseModel):
+    family_id: str
+
+
+class AddMemberRequest(BaseModel):
+    name: str = Field(min_length=1, max_length=120)
+    role: MemberRole
+    platform: Platform
+    preferred_language: str = Field(default="en-IN", max_length=24)
+
+
+class MemberResponse(BaseModel):
+    member_id: str
+    family_id: str
+    name: str
+    role: MemberRole
+    platform: Platform
+    preferred_language: str
+
+
+class RegisterDeviceRequest(BaseModel):
+    member_id: str
+    push_token: str = Field(min_length=1, max_length=4096)
+
+
+class FamilyMessageRequest(BaseModel):
+    sender_member_id: str
+    recipient_member_id: str
+    text: str = Field(min_length=1, max_length=4000)
+
+
+class FamilyMessageResponse(BaseModel):
+    message_id: str
+    status: str
+    created_at: str
+
+
+class GuardianEventRequest(BaseModel):
+    family_id: str
+    parent_member_id: str
+    severity: GuardianSeverity
+    category: str = Field(min_length=1, max_length=64)
+    summary: str = Field(min_length=1, max_length=1000)
+    recommended_action: str = Field(min_length=1, max_length=1000)
+    source_type: str = Field(default="message", max_length=32)
+
+
+class GuardianEventResponse(BaseModel):
+    event_id: str
+    family_id: str
+    parent_member_id: str
+    severity: GuardianSeverity
+    category: str
+    summary: str
+    recommended_action: str
+    source_type: str
+    created_at: str
