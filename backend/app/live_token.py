@@ -22,6 +22,10 @@ def _create_token_sync(
             "uses": 1,
             "expire_time": now + timedelta(minutes=expire_minutes),
             "new_session_expire_time": now + timedelta(minutes=new_session_minutes),
+            # Lock only the fields listed below (model, modality, transcription, resumption). Without
+            # lock_additional_fields=[], the token's setup replaces the client's whole setup, so the
+            # Kural tools and system prompt sent by the tablet are dropped and Gemini cannot act.
+            "lock_additional_fields": [],
             "live_connect_constraints": {
                 "model": model,
                 "config": {

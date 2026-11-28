@@ -53,3 +53,27 @@ def test_live_token_contract(monkeypatch):
     assert response.status_code == 200
     assert response.json()["token"] == "auth_tokens/test-token"
     assert response.json()["model"] == "gemini-3.8-live"
+
+
+def test_live_token_keeps_client_tools(monkeypatch):
+    """The token must lock only the listed fields so the tablet's tools and prompt still apply."""
+    import app.live_token as live_token
+
+    captured = {}
+
+    class FakeTokens:
+        def create(self, config):
+            captured.update(config)
+            class T:
+                name = "auth_tokens/x"
+            return T()
+
+    class FakeClient:
+        def __init__(self, **kwargs):
+            self.auth_tokens = FakeTokens()
+
+    monkeypatch.setattr(live_token.genai, "Client", FakeClient)
+    result = live_token._create_token_sync("key", "gemini-3.8-live")
+    assert result["token"] == "auth_tokens/x"
+    assert captured["lock_additional_fields"] == []
+    assert captured["live_connect_constraints"]["model"] == "gemini-3.8-live"
