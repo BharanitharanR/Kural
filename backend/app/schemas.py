@@ -64,6 +64,11 @@ class HumanAPIMissionRequest(BaseModel):
     goal: str = Field(min_length=1, max_length=2000)
 
 
+class HumanAPICallRequest(BaseModel):
+    goal: str = Field(min_length=1, max_length=2000)
+    phone_number: str = Field(min_length=8, max_length=32)
+
+
 class HumanAPIApprovalRequest(BaseModel):
     approved: bool
 
