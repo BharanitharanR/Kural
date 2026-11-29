@@ -8,8 +8,8 @@
   <link rel="stylesheet" href="styles.css">
 </head>
 <body>
-  <!-- Key screen: the user's own Gemini key. It is used only by this browser to talk to Google. -->
-  <section id="keyScreen" class="overlay">
+  <!-- Optional live-AI setup. Kural opens into the no-key demo below. -->
+  <section id="keyScreen" class="overlay" hidden>
     <div class="keyCard">
       <h1>KURAL</h1>
       <p class="tagline">Tell me what you want. · என்ன வேணும்னு சொல்லுங்க.</p>
@@ -18,7 +18,8 @@
       <label class="check"><input id="rememberKey" type="checkbox"> Remember on this browser</label>
       <p id="keyFine" class="fine">The key stays in this browser and goes only to Google (Gemini Live). It is never sent to the
         Kural server. Get one at <a href="https://aistudio.google.com/apikey" target="_blank" rel="noopener">aistudio.google.com/apikey</a>.</p>
-      <button id="startBtn" class="primary">🎤 Start Kural</button>
+      <button id="startBtn" class="primary">Connect live voice</button>
+      <button id="continueDemo" class="outline" type="button">Continue without a key</button>
       <p id="keyError" class="error" hidden></p>
     </div>
   </section>
@@ -48,6 +49,28 @@
       <label class="check rx" title="Share a prescription photo; Gemini reads the medicines">📎 Prescription<input id="rxFile" type="file" accept="image/*,application/pdf" hidden></label>
       <button id="rxSample" class="link" type="button" title="Share the sample prescription (fictional, for demos)">Use sample</button>
       <a href="samples/sample-prescription.pdf" target="_blank" rel="noopener" class="link">view</a>
+    </section>
+    <section id="demoLaunch" class="demoLaunch" aria-labelledby="demoTitle">
+      <div class="demoHead">
+        <div class="eyebrow">KURAL OS · INTERACTIVE PREVIEW</div>
+        <h1 id="demoTitle">Tell Kural what you need.</h1>
+        <p>Speak or type an intent. Kural turns it into a communication mission.</p>
+      </div>
+      <div class="demoPrompts" aria-label="Try a sample Kural mission">
+        <button type="button" data-demo-intent="Book me a cab to the airport">🚕 Book a cab</button>
+        <button type="button" data-demo-intent="I am hungry. Find dinner options">🍲 Get food</button>
+        <button type="button" data-demo-intent="Find me a parking spot nearby">🅿️ Find parking</button>
+        <button type="button" data-demo-intent="Find a mechanic for my bike">🛠️ Find a mechanic</button>
+        <button type="button" data-demo-intent="Check on Amma">❤️ Check on Amma</button>
+        <button type="button" data-demo-intent="Find my son. He is stranded">🧭 Find my son</button>
+      </div>
+      <form id="demoForm" class="demoComposer">
+        <input id="demoInput" type="text" autocomplete="off" placeholder="Type what you want Kural to do…" aria-label="Describe what you want Kural to do">
+        <button class="primary" type="submit">Run mission</button>
+        <button id="demoSpeak" class="outline" type="button">🎤 Speak</button>
+      </form>
+      <p id="demoModeNote" class="demoModeNote" role="status">Loading Kural demo mode…</p>
+      <section id="demoMission" class="demoMission" hidden aria-live="polite"></section>
     </section>
     <section id="scenarioBrief" class="brief" hidden>
       <div id="briefWho" class="who"></div>
@@ -94,6 +117,8 @@
       </select>
     </label>
     <label>Live model <input id="modelInput" spellcheck="false"></label>
+    <button id="openKeySettings" class="outline" type="button">Configure Gemini key (optional)</button>
+    <p class="fine">Kural opens in keyless demo mode. A Gemini key is only needed for live AI conversation.</p>
     <button id="forgetKey" class="outline">Forget my Gemini key</button>
     <p class="fine">Server: <span id="serverInfo"></span></p>
   </aside>

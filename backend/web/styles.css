@@ -119,3 +119,41 @@ main { max-width: 1100px; margin: 0 auto; padding: 0 32px 40px; display: flex; f
   .ecosystem { grid-template-columns: 1fr; }
   .ecoSteps { min-height: 0; }
 }
+
+
+/* Keyless Kural OS launch experience */
+.demoLaunch { width: 100%; margin-top: 20px; padding: 24px; border-radius: 22px; background: #fff; border: 1px solid var(--mist); box-shadow: 0 14px 40px rgba(35,31,26,.07); }
+.demoHead { text-align: center; }
+.demoHead .eyebrow { color: var(--terracotta); font-size: 11px; font-weight: 850; letter-spacing: .14em; }
+.demoHead h1 { margin: 7px 0 5px; font-size: clamp(28px, 4vw, 42px); line-height: 1.12; }
+.demoHead p { color: var(--muted); margin: 0; font-size: 16px; }
+.demoPrompts { display: grid; grid-template-columns: repeat(3, minmax(0,1fr)); gap: 10px; margin-top: 22px; }
+.demoPrompts button { border: 1px solid #D8D0C3; background: #FBF9F5; color: var(--ink); border-radius: 13px; padding: 13px 12px; font-size: 15px; font-weight: 700; text-align: left; }
+.demoPrompts button:hover { border-color: var(--terracotta); background: #FFF6F1; }
+.demoComposer { display: flex; gap: 10px; margin-top: 16px; }
+.demoComposer input { flex: 1; min-width: 0; border: 2px solid #D8D0C3; border-radius: 999px; padding: 13px 18px; font: inherit; font-size: 16px; }
+.demoComposer .primary { font-size: 16px; padding: 12px 22px; white-space: nowrap; }
+.demoModeNote { margin: 13px 0 0; color: var(--muted); font-size: 12px; line-height: 1.45; text-align: center; }
+.demoMission { margin-top: 18px; padding: 18px; border-radius: 16px; border: 1px solid #D8D0C3; background: #FBF9F5; }
+.demoMissionTop { display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 8px; }
+.demoPill { color: var(--leaf); background: #E7F0E8; border-radius: 999px; padding: 5px 9px; font-size: 10px; font-weight: 850; letter-spacing: .08em; }
+.demoState { color: var(--terracotta); font-size: 12px; font-weight: 800; }
+.demoMission h2 { margin: 12px 0 5px; font-size: 23px; }
+.demoSummary { color: var(--muted); margin: 0 0 12px; line-height: 1.45; }
+.demoSteps { margin: 0; padding-left: 22px; display: grid; gap: 7px; }
+.demoSteps li { padding-left: 4px; }
+.demoOptions { margin-top: 14px; }
+.demoOptions h4 { margin: 0 0 7px; font-size: 13px; text-transform: uppercase; letter-spacing: .06em; color: var(--muted); }
+.demoOption { background: #fff; border: 1px solid #E1DBD1; border-radius: 10px; padding: 9px 11px; margin-top: 6px; font-size: 14px; }
+.demoDisclosure { margin: 14px 0 0; font-size: 12px; color: var(--muted); }
+.demoActions { display: flex; flex-wrap: wrap; gap: 9px; margin-top: 14px; }
+.demoActions button { font-size: 14px; padding: 10px 16px; }
+#demoSpeak { font-size: 14px; }
+@media (max-width: 760px) {
+  .demoLaunch { padding: 17px; }
+  .demoPrompts { grid-template-columns: repeat(2, minmax(0,1fr)); }
+  .demoComposer { flex-direction: column; }
+  .demoComposer .primary, .demoComposer .outline { width: 100%; }
+  .scenarioBar { flex-wrap: wrap; }
+  .scenarioBar select { min-width: 100%; }
+}
