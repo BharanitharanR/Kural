@@ -107,6 +107,28 @@ class PlacesResolver:
         }
 
     async def nearby(self, category: str, lat: float, lng: float, radius_m: int = 5000) -> list[ServiceProvider]:
+        demo_phone = demo_provider_phone()
+        if not demo_phone:
+            return await self._nearby_osm(category, lat, lng, radius_m)
+        # Demo mode: never phone or message a real business. Keep a real nearby name for the story if one exists,
+        # but every call/WhatsApp goes to HELP_DEMO_PROVIDER_PHONE, and only the first provider is tried.
+        try:
+            found = await self._nearby_osm(category, lat, lng, radius_m)
+        except Exception:  # Overpass down or slow: the demo still works
+            found = []
+        if not found:
+            found = [ServiceProvider(
+                provider_id=f"demo-{category}",
+                name=os.getenv("HELP_DEMO_PROVIDER_NAME") or f"Demo {category.title()} Service",
+                phone=demo_phone, category=category, lat=lat, lng=lng, source="demo",
+            )]
+        limit = max(1, int(os.getenv("HELP_DEMO_MAX_PROVIDERS", "1")))
+        for provider in found:
+            provider.phone = demo_phone
+            provider.source = f"{provider.source}+demo-phone"
+        return found[:limit]
+
+    async def _nearby_osm(self, category: str, lat: float, lng: float, radius_m: int = 5000) -> list[ServiceProvider]:
         selector = SERVICE_QUERIES.get(category, SERVICE_QUERIES["other"])
         query = f"""
 [out:json][timeout:20];
@@ -462,6 +484,15 @@ class HelpRescueRuntime:
             mission.status = "failed"
             mission.result_summary = "Kural could not complete the rescue mission."
             mission.add_step(f"Mission failed: {type(exc).__name__}")
+
+
+def demo_provider_phone() -> str | None:
+    """HELP_DEMO_PROVIDER_PHONE (E.164): when set, every provider is phoned/messaged at this number instead."""
+    raw = (os.getenv("HELP_DEMO_PROVIDER_PHONE") or "").strip()
+    if not raw:
+        return None
+    phone = _normalize_phone(raw)
+    return "+91" + phone if len(phone) == 10 and phone[0] in "6789" else phone
 
 
 def _normalize_phone(value: str) -> str:

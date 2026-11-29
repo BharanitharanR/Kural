@@ -6,7 +6,7 @@ from .capability_registry import get_capability_registry
 from .config import get_settings
 from .guardian import guardian_service
 from .human_api import human_api_runtime
-from .help_rescue import HelpRescueRuntime
+from .help_rescue import HelpRescueRuntime, demo_provider_phone
 from .exotel_voice import build_exotel_adapter
 from .live_token import mint_live_token
 from .planner import build_planner, new_request_id
@@ -40,6 +40,9 @@ settings = get_settings()
 help_rescue_runtime = HelpRescueRuntime()
 logging.basicConfig(level=logging.INFO)
 logger = logging.getLogger(__name__)
+if demo_provider_phone():
+    logger.warning("HELP DEMO MODE: every provider call/WhatsApp goes to HELP_DEMO_PROVIDER_PHONE (…%s), not real businesses",
+                   demo_provider_phone()[-2:])
 
 app = FastAPI(
     title=settings.app_name,
