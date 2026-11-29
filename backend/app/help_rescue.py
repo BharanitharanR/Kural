@@ -300,7 +300,7 @@ class HelpRescueRuntime:
         # structured extraction call so landmarks and road names are normalized.
         hints: dict[str, Any] = {"raw_description": text}
         patterns = [
-            r"(?:on|near|at|in)s+([^,.]{3,80}(?:highway|road|junction|toll|village|town|petrol pump|temple|bridge)[^,.]*)",
+            r"\b(?:on|near|at|in)\s+([^,.]{3,80}(?:highway|road|junction|toll|village|town|petrol pump|temple|bridge)[^,.]*)",
         ]
         for pattern in patterns:
             match = re.search(pattern, text, flags=re.I)
@@ -426,7 +426,7 @@ class HelpRescueRuntime:
                             "You are an AI assistant. Do not confirm payment or booking without approval."
                         ),
                     )
-                    status = await exotel_adapter.wait_for_terminal(call["call_sid"], timeout_seconds=45)
+                    status = await exotel_adapter.wait_for_terminal(call["call_sid"], timeout_seconds=180)
                 except Exception:
                     status = "failed"
 
