@@ -11,6 +11,7 @@ from .help_rescue import HelpRescueRuntime, demo_provider_phone
 from .exotel_voice import build_exotel_adapter
 from .live_token import mint_live_token
 from .mission_store import MissionStore
+from .vehicle_mission import VehicleMissionRuntime
 from .memory import memory
 from .simulated_calls import SimulatedCalls, simulate_calls
 from .planner import build_planner, new_request_id
@@ -29,6 +30,9 @@ from .schemas import (
     HumanAPICallRequest,
     HumanAPIMissionResponse,
     LiveTokenResponse,
+    VehicleMissionCreateRequest,
+    VehicleMissionMessageRequest,
+    VehicleMissionResponse,
     HelpMissionRequest,
     HelpChoiceRequest,
     HelpMissionResponse,
@@ -45,6 +49,7 @@ settings = get_settings()
 mission_store = MissionStore()
 help_rescue_runtime = HelpRescueRuntime(store=mission_store)
 human_api_runtime = HumanAPIMissionRuntime(store=mission_store)
+vehicle_mission_runtime = VehicleMissionRuntime(store=mission_store)
 logging.basicConfig(level=logging.INFO)
 logger = logging.getLogger(__name__)
 if simulate_calls():
@@ -149,6 +154,52 @@ async def create_plan(payload: PlanRequest, request: Request) -> PlanResponse:
     except Exception as exc:
         logger.exception("Planner failure request_id=%s", request_id)
         raise HTTPException(status_code=502, detail="Unable to create an action plan right now") from exc
+
+
+@app.post(
+    f"{settings.api_prefix}/missions/vehicle",
+    response_model=VehicleMissionResponse,
+)
+async def create_vehicle_mission(payload: VehicleMissionCreateRequest) -> VehicleMissionResponse:
+    session_id = payload.session_id or new_request_id()
+    mission = vehicle_mission_runtime.create(session_id)
+    mission.next_question = "What is wrong with your vehicle?"
+    vehicle_mission_runtime._persist(mission)
+    return VehicleMissionResponse(**mission.__dict__)
+
+
+@app.post(
+    f"{settings.api_prefix}/missions/vehicle/{mission_id}/message",
+    response_model=VehicleMissionResponse,
+)
+async def vehicle_mission_message(
+    mission_id: str,
+    payload: VehicleMissionMessageRequest,
+) -> VehicleMissionResponse:
+    try:
+        mission = await vehicle_mission_runtime.process(
+            mission_id,
+            payload.text,
+            payload.image_data_url,
+        )
+        return VehicleMissionResponse(**mission.__dict__)
+    except ValueError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+    except Exception as exc:
+        logger.exception("Vehicle mission processing failed")
+        raise HTTPException(status_code=502, detail="Vehicle mission processing failed") from exc
+
+
+@app.post(
+    f"{settings.api_prefix}/missions/vehicle/{mission_id}/contact",
+    response_model=VehicleMissionResponse,
+)
+async def vehicle_mission_contact(mission_id: str) -> VehicleMissionResponse:
+    try:
+        mission = await vehicle_mission_runtime.contact_mechanic(mission_id)
+        return VehicleMissionResponse(**mission.__dict__)
+    except ValueError as exc:
+        raise HTTPException(status_code=409, detail=str(exc)) from exc
 
 
 @app.post(f"{settings.api_prefix}/live-token", response_model=LiveTokenResponse)
