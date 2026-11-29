@@ -79,12 +79,40 @@ async def create_plan(payload: PlanRequest, request: Request) -> PlanResponse:
 
     request_id = new_request_id()
     try:
+        # Recover active mission context before invoking the generic planner.
+        if payload.session_id:
+            mission = human_api_runtime.find_active(payload.session_id) or help_rescue_runtime.find_active(payload.session_id)
+            if mission:
+                text = payload.text.lower()
+                if any(term in text for term in ("when", "coming", "eta", "what time", "how much", "charge", "said", "say")):
+                    if hasattr(mission, "result") and mission.result:
+                        result = mission.result
+                        if any(term in text for term in ("when", "coming", "eta", "what time")) and result.get("availability"):
+                            return PlanResponse(
+                                request_id=request_id,
+                                provider="mission-context",
+                                spoken_response=f"{mission.provider.name} said they can come at {result['availability']}.",
+                            )
+                        if any(term in text for term in ("how much", "charge")) and result.get("visit_charge_inr") is not None:
+                            return PlanResponse(
+                                request_id=request_id,
+                                provider="mission-context",
+                                spoken_response=f"The visit charge is ₹{result['visit_charge_inr']}.",
+                            )
+                    if getattr(mission, "result_summary", None):
+                        return PlanResponse(
+                            request_id=request_id,
+                            provider="mission-context",
+                            spoken_response=mission.result_summary,
+                        )
+
         planner = build_planner(settings)
         logger.info(
-            "Planning request_id=%s provider=%s client=%s",
+            "Planning request_id=%s provider=%s client=%s session=%s",
             request_id,
             planner.name,
             request.client.host if request.client else "unknown",
+            payload.session_id,
         )
         return await planner.plan(payload, request_id)
     except ValueError as exc:
