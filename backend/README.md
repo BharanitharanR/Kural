@@ -123,3 +123,61 @@ PYTHONPATH=. pytest -q
 - The LLM proposes intent; Android enforces the tool allowlist, permissions, confirmation, contact resolution, and policy.
 - Do not expose this development server directly to the public internet without authentication, rate limiting, HTTPS, and request logging controls.
 - The development CORS policy is permissive for the native Android client. Keep credentials disabled.
+
+
+## Help / Rescue POC
+
+The backend now owns the orchestration for Human API help missions. The Android client should be a thin voice/control surface and poll mission state.
+
+### Local service request
+
+`POST /v1/missions/help`
+
+```json
+{
+  "problem": "The pipe is leaking badly",
+  "category": "plumber",
+  "location": {"address": "Nallagandla, Hyderabad"},
+  "locale": "en-IN"
+}
+```
+
+The backend resolves the location, discovers nearby service providers, calls them sequentially through Exotel + Gemini Live, and uses Adiyan WhatsApp as a fallback when configured.
+
+### Phone-only stranded person
+
+`POST /v1/missions/call-person`
+
+```json
+{
+  "relationship": "son",
+  "name": "Krishna",
+  "phone": "+91XXXXXXXXXX",
+  "goal": "He has a tyre puncture and needs the nearest mechanic",
+  "locale": "en-IN"
+}
+```
+
+Kural calls the person through PSTN. Gemini Live asks for landmarks, road/highway and other location clues. The backend then geocodes the description, finds nearby mechanics, calls them, and can fall back to Adiyan WhatsApp.
+
+### Mission status
+
+`GET /v1/missions/{mission_id}`
+
+The Android client can poll this endpoint and speak the `spoken_update` when it changes.
+
+### Adiyan configuration
+
+The Adiyan adapter is intentionally endpoint-configurable until the exact Adiyan send-message API contract is established:
+
+```text
+ADIYAN_BASE_URL=https://...
+ADIYAN_SEND_PATH=/v1/messages
+ADIYAN_API_TOKEN=...
+```
+
+The backend never puts Adiyan credentials in Android.
+
+### POC geography
+
+The first implementation uses OpenStreetMap Nominatim for address geocoding and Overpass for nearby providers. Provider discovery only returns entries that publish a phone number. A production deployment should use a provider with stronger business/place coverage and availability data.

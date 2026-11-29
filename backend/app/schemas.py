@@ -169,3 +169,53 @@ class GuardianEventResponse(BaseModel):
     recommended_action: str
     source_type: str
     created_at: str
+
+
+class HelpCategory(StrEnum):
+    ELECTRICIAN = "electrician"
+    PLUMBER = "plumber"
+    MECHANIC = "mechanic"
+    OTHER = "other"
+
+
+class MissionLocation(BaseModel):
+    address: str | None = Field(default=None, max_length=500)
+    lat: float | None = None
+    lng: float | None = None
+    radius_m: int = Field(default=5000, ge=500, le=50000)
+
+
+class HelpMissionRequest(BaseModel):
+    problem: str = Field(min_length=1, max_length=2000)
+    category: HelpCategory
+    location: MissionLocation
+    locale: str = Field(default="en-IN", max_length=24)
+
+
+class CallPersonRequest(BaseModel):
+    relationship: str = Field(min_length=1, max_length=64)
+    name: str = Field(min_length=1, max_length=120)
+    phone: str = Field(min_length=8, max_length=32)
+    goal: str = Field(min_length=1, max_length=2000)
+    locale: str = Field(default="en-IN", max_length=24)
+
+
+class HelpMissionResponse(BaseModel):
+    mission_id: str
+    status: str
+    steps: list[dict[str, Any]] = Field(default_factory=list)
+    result_summary: str | None = None
+    spoken_update: str | None = None
+
+
+class HelpMissionDetailResponse(HelpMissionResponse):
+    problem: str
+    category: str
+    location: dict[str, Any] = Field(default_factory=dict)
+    providers: list[dict[str, Any]] = Field(default_factory=list)
+
+
+class CallPersonResponse(HelpMissionResponse):
+    relationship: str
+    name: str
+    location: dict[str, Any] = Field(default_factory=dict)
