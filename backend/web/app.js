@@ -246,7 +246,7 @@ async function gemini(model, body) {
 // ---------- prescription photo: Gemini reads it; MemBannk keeps it; Kural is told ----------
 async function readPrescription(file) {
   const b64 = await new Promise((ok, no) => { const fr = new FileReader(); fr.onload = () => ok(String(fr.result).split(",")[1]); fr.onerror = no; fr.readAsDataURL(file); });
-  log("user", "📎 Prescription photo shared");
+  log("user", `📎 Prescription shared (${file.name})`);
   scenarioEvent("rx:reading", "Reading the prescription…");
   const ask = `Read this prescription. Reply with ONLY JSON: {"patient": "...", "doctor": "...", "date": "...", "medicines": [{"name": "...", "strength": "...", "dose": "e.g. 1-0-1", "per_day": number, "days": number or null, "quantity": number or null}], "notes": "..."}. Use only what is written; "" if unreadable.`;
   try {
@@ -978,4 +978,9 @@ idleTimer = setInterval(() => { if (state === "LISTENING" && !pending && !kuralS
   if (geminiKey()) { $("keyInput").placeholder = "Saved key will be used (or paste a new one)"; $("rememberKey").checked = true; }
 })();
 
+// The demo's sample prescription (fictional doctor and patient), shared with one click.
+$("rxSample")?.addEventListener("click", async () => {
+  const r = await fetch("samples/sample-prescription.pdf");
+  readPrescription(new File([await r.blob()], "sample-prescription.pdf", { type: "application/pdf" }));
+});
 $("rxFile")?.addEventListener("change", (e) => { const f = e.target.files?.[0]; if (f) readPrescription(f); e.target.value = ""; });
