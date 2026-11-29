@@ -84,3 +84,38 @@ main { max-width: 1100px; margin: 0 auto; padding: 0 32px 40px; display: flex; f
 .logHead { margin-top: 12px; }
 .modelLog { flex: 1; max-height: none !important; }
 .pipeline li .callLines .gloss { color: #6b6b6b; font-size: 12.5px; margin-left: 4px; }
+
+
+/* Kural ecosystem studio */
+.pipeline { background: #fff; border: 1px solid var(--mist); box-shadow: 0 18px 50px rgba(35,31,26,.08); padding: 18px; }
+.pipeline .pipeHead { font-size: 22px; }
+.pipeline .simTag { background: var(--paper); border-color: #B9B1A5; }
+.ecosystem { display: grid; grid-template-columns: 1fr 1.15fr 1fr; gap: 14px; margin-top: 16px; }
+.ecoColumn { min-width: 0; border: 1px solid #D8D0C3; border-radius: 18px; overflow: hidden; background: #FBF9F5; }
+.ecoColumn.os { border-color: var(--terracotta); background: #FFF9F5; }
+.ecoHead { padding: 15px 15px 12px; border-bottom: 1px solid #D8D0C3; background: rgba(255,255,255,.75); }
+.ecoColumn.os .ecoHead { background: #FFF1EA; }
+.ecoHead .device { font-size: 12px; font-weight: 800; letter-spacing: .09em; color: var(--terracotta); }
+.ecoHead h3 { margin: 5px 0 2px; font-size: 20px; }
+.ecoHead p { margin: 0; color: var(--muted); font-size: 13px; }
+.ecoSteps { padding: 12px; display: grid; gap: 9px; min-height: 230px; }
+.ecoStep { border: 1px solid #E1DBD1; border-radius: 14px; padding: 11px 12px; background: #fff; opacity: .52; transition: .2s ease; }
+.ecoStep .stepTop { display: flex; justify-content: space-between; gap: 8px; align-items: flex-start; }
+.ecoStep .stepNo { font-size: 10px; color: #887E73; font-weight: 800; }
+.ecoStep .stepLabel { font-weight: 750; font-size: 15px; line-height: 1.25; }
+.ecoStep .stepDetail { margin-top: 5px; color: var(--muted); font-size: 13px; line-height: 1.35; }
+.ecoStep .where { margin-top: 7px; display: inline-block; font-size: 9px; font-weight: 800; letter-spacing: .08em; color: var(--muted); background: var(--mist); padding: 3px 6px; border-radius: 999px; }
+.ecoStep.active { opacity: 1; border: 2px solid var(--terracotta); box-shadow: 0 0 0 3px rgba(184,70,46,.09), 0 8px 24px rgba(184,70,46,.12); transform: translateY(-1px); }
+.ecoStep.done { opacity: 1; border-color: var(--leaf); background: #F8FBF8; }
+.ecoStep.done .stepNo { color: var(--leaf); }
+.ecoStep.done .where { background: #E7F0E8; color: var(--leaf); }
+.ecoStep .callLines { margin-top: 9px; padding: 8px; background: var(--paper); border-radius: 10px; display: grid; gap: 5px; font-size: 12px; }
+.ecoStep .callLines b { color: var(--terracotta); }
+.ecoStep .callLines .gloss { color: #777; font-size: 11px; margin-left: 4px; }
+.nowLine { background: #231F1A; color: #fff; border-radius: 12px; padding: 11px 14px; margin-top: 12px; min-height: 22px; }
+.nowLine:empty { display: none; }
+.nowLine:not(:empty)::before { content: "NOW · "; color: #F0B09F; font-weight: 800; }
+@media (max-width: 850px) {
+  .ecosystem { grid-template-columns: 1fr; }
+  .ecoSteps { min-height: 0; }
+}
