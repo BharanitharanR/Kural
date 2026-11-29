@@ -31,9 +31,6 @@ services:
     volumes:
       - kural-data:/data
       - kural-memory:/memory
-    depends_on:
-      membannk:
-        condition: service_healthy
     healthcheck:
       test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://localhost:8000/health')"]
       interval: 15s
@@ -42,6 +39,7 @@ services:
     restart: unless-stopped
 
   membannk:
+    profiles: ["memory"]
     build:
       context: ./membannk
     container_name: kural-membannk
