@@ -324,7 +324,7 @@ async def create_real_human_api_call(
             gemini_api_key=settings.gemini_api_key,
             gemini_live_model=settings.gemini_live_model,
         )
-        mission = human_api_runtime.create(payload.goal)
+        mission = human_api_runtime.create(payload.goal, session_id=payload.session_id)
         mission.provider.phone = payload.phone_number
         mission.status = "CONTACTING_PROVIDER"
         call = await adapter.start_call(mission.mission_id, payload.phone_number)
@@ -365,6 +365,7 @@ async def human_api_telephony_stream(websocket: WebSocket) -> None:
             try:
                 mission = human_api_runtime.get(resolved_mission_id)
                 mission.transcript.append({"speaker": speaker, "language": language, "text": text})
+                human_api_runtime._persist(mission)
             except ValueError:
                 pass
 
@@ -402,7 +403,7 @@ async def human_api_telephony_stream(websocket: WebSocket) -> None:
         )
         if bridged:
             try:
-                human_api_runtime.get(bridged).status = "CALL_COMPLETED"
+                completed = human_api_runtime.get(bridged)\n                completed.status = "CALL_COMPLETED"\n                human_api_runtime._persist(completed)
             except ValueError:
                 pass
     except WebSocketDisconnect:
