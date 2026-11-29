@@ -196,5 +196,3 @@ class HumanAPIMissionRuntime:
         except KeyError as exc:
             raise ValueError(f"Mission not found: {mission_id}") from exc
 
-
-human_api_runtime = HumanAPIMissionRuntime()
