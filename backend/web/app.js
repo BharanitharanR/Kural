@@ -297,9 +297,14 @@ async function readPrescription(file) {
   scenarioEvent("rx:reading", "Reading the prescription…");
   const ask = `Read this prescription. Reply with ONLY JSON: {"patient": "...", "doctor": "...", "date": "...", "medicines": [{"name": "...", "strength": "...", "dose": "e.g. 1-0-1", "per_day": number, "days": number or null, "quantity": number or null}], "notes": "..."}. Use only what is written; "" if unreadable.`;
   try {
-    const r = await gemini(CALL_TEXT_MODEL, { contents: [{ parts: [{ inlineData: { mimeType: file.type || "image/jpeg", data: b64 } }, { text: ask }] }],
-      generationConfig: { responseMimeType: "application/json" } });
-    const rx = JSON.parse(r.candidates[0].content.parts.map((x) => x.text || "").join(""));
+    let rx;
+    if (geminiKey()) {
+      const r = await gemini(CALL_TEXT_MODEL, { contents: [{ parts: [{ inlineData: { mimeType: file.type || "image/jpeg", data: b64 } }, { text: ask }] }],
+        generationConfig: { responseMimeType: "application/json" } });
+      rx = JSON.parse(r.candidates[0].content.parts.map((x) => x.text || "").join(""));
+    } else {
+      rx = await api("v1/prescription/read", { mime_type: file.type || "image/jpeg", data: b64 });   // the server's key
+    }
     const meds = (rx.medicines || []).map((m) => `${m.name} ${m.strength || ""} (${m.dose || (m.per_day ? m.per_day + "/day" : "")}${m.quantity ? ", qty " + m.quantity : ""})`.replace(/\s+/g, " ").trim());
     modelLog("←", { prescription: rx });
     scenarioEvent("rx:shared", "Medicines: " + (meds.join("; ") || "could not read"));
@@ -615,16 +620,24 @@ async function recallMemory() {
 async function connect(greeting) {
   if (state !== "OFF" || muted) return;
   const key = geminiKey();
-  if (!key) { showKeyScreen(); return; }
+  if (!key && !config.server_key) { showKeyScreen(); return; }
   setState("CONNECTING");
+  let liveUrl = `${LIVE_URL}?key=${encodeURIComponent(key || "")}`, liveModel = store.get("model", config.live_model);
+  if (!key) {
+    // No key of their own: Kural's server mints a one-use, 30-minute Live token; its key never reaches this browser.
+    try {
+      const t = await api("v1/live-token", {});
+      liveUrl = `${LIVE_URL}Constrained?access_token=${encodeURIComponent(t.token)}`; liveModel = t.model || liveModel;
+    } catch (e) { setState("OFF"); status(/429/.test(e.message) ? "This demo is busy right now. Try again in a while, or use your own Gemini key." : "Could not start Kural: " + e.message); return; }
+  }
   await recallMemory();
   try { if (!micCtx) await startMic(); ensureOut(); await outCtx.resume(); }
   catch (e) { setState("OFF"); status("Microphone permission is needed. Allow it and tap the wave."); return; }
   // Each session only touches itself: a late "closed" from a previous session (e.g. after switching
   // scenarios) must not wipe out the new one.
-  const sock = new WebSocket(`${LIVE_URL}?key=${encodeURIComponent(key)}`);
+  const sock = new WebSocket(liveUrl);
   ws = sock;
-  sock.onopen = () => { const setup = setupMessage(store.get("model", config.live_model)); sock.send(JSON.stringify(setup)); modelLog("→", setup); };
+  sock.onopen = () => { const setup = setupMessage(liveModel); sock.send(JSON.stringify(setup)); modelLog("→", setup); };
   sock.onmessage = async (ev) => {
     if (ws !== sock) return;
     const text = typeof ev.data === "string" ? ev.data : await ev.data.text();
@@ -819,7 +832,7 @@ async function run(name, a) {
       case "call_contact": { const id = a.recipient.toLowerCase(); const p = people()[id];
         const checkIn = (a.check_in || "").toLowerCase().startsWith("y");
         if (realCalls() && !normalizePhone(p.phone || "")) return { error: `To really call ${p.name}, save their phone number first (say it, or add it under People).` };
-        if (checkIn && scenario && !realCalls()) liveCheckInCall(id, p, a);   // a live Gemini conversation (not awaited)
+        if (checkIn && scenario && !realCalls() && geminiKey()) liveCheckInCall(id, p, a);   // a live Gemini conversation (not awaited)
         else await serverCall(id, p, a, checkIn);
         return { result: `Kural is now phoning ${p.name} by itself. The user is NOT on this call. Tell the user only that you are calling ${p.name} now and will tell them what she says; then wait for the [Kural update]. Do not describe the call.` }; }
       case "choose_provider": {
@@ -987,14 +1000,17 @@ function showKeyScreen(msg) { $("keyScreen").hidden = false; if (msg) { $("keyEr
 
 $("startBtn").addEventListener("click", async () => {
   const key = $("keyInput").value.trim() || geminiKey();
-  if (!key) { showKeyScreen("Paste your Gemini API key first."); return; }
-  sessionStorage.setItem("kural.key", key);
-  if ($("rememberKey").checked) localStorage.setItem("kural.key", key);
+  if (!key && !config.server_key) { showKeyScreen("Paste your Gemini API key first."); return; }
+  if (key) { sessionStorage.setItem("kural.key", key); if ($("rememberKey").checked) localStorage.setItem("kural.key", key); }
   $("keyInput").value = "";
   $("keyScreen").hidden = true;
   muted = false; store.set("muted", false);
-  status("Pick a scenario above to begin");
-  $("scenarioSelect").focus();
+  if (config.public || !key) {             // shared link: straight into a free conversation with Kural
+    $("scenarioSelect").value = "free"; startScenario("free");
+  } else {
+    status("Pick a scenario above to begin");
+    $("scenarioSelect").focus();
+  }
 });
 $("scenarioSelect").addEventListener("change", (e) => startScenario(e.target.value));
 wave.addEventListener("click", () => { if (muted) setMuted(false); else if (state === "OFF") connect(); else disconnect(); });
@@ -1029,6 +1045,12 @@ idleTimer = setInterval(() => { if (state === "LISTENING" && !pending && !kuralS
   renderPeople(); setState("OFF");
   // Browsers only allow the mic and sound after a tap, so Kural always starts from this button.
   if (geminiKey()) { $("keyInput").placeholder = "Saved key will be used (or paste a new one)"; $("rememberKey").checked = true; }
+  else if (config.server_key) {
+    // Kural shares its own key (as one-use Live tokens), so visitors can just press Start.
+    $("keyLabel").textContent = "Your Gemini API key (optional)";
+    $("keyInput").placeholder = "Leave empty to try Kural with the demo key";
+    $("keyFine").textContent = "No key needed: press Start and talk to Kural. Calls on this page are simulated. If you paste your own key, it stays in this browser and goes only to Google.";
+  }
 })();
 
 // The demo's sample prescription (fictional doctor and patient), shared with one click.

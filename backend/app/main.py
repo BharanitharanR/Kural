@@ -40,6 +40,7 @@ from .schemas import (
     MemoryFact,
     MemoryRecall,
     MemoryTurn,
+    PrescriptionRead,
     HelpChoiceRequest,
     HelpMissionResponse,
     HelpMissionDetailResponse,
@@ -241,7 +242,11 @@ async def get_scenario_pipeline(pipeline_id: str) -> ScenarioPipelineResponse:
 
 
 @app.post(f"{settings.api_prefix}/live-token", response_model=LiveTokenResponse)
-async def create_live_token() -> LiveTokenResponse:
+async def create_live_token(request: Request) -> LiveTokenResponse:
+    if _public(request) and not _share_key():
+        raise HTTPException(status_code=403, detail="Use your own Gemini key on this page.")
+    _limit(request, "live-token", int(_os.getenv("KURAL_PUBLIC_TOKENS_PER_HOUR", "40")),
+           int(_os.getenv("KURAL_PUBLIC_TOKENS_TOTAL_PER_HOUR", "400")))
     try:
         token = await mint_live_token(
             api_key=settings.gemini_api_key,
@@ -350,6 +355,66 @@ def _public_real_calls() -> bool:
     return _os.getenv("KURAL_PUBLIC_REAL_CALLS", "0") == "1"
 
 
+def _share_key() -> bool:
+    """Visitors without their own Gemini key may use the server's (through one-use Live tokens; never the key)."""
+    return bool(settings.gemini_api_key) and _os.getenv("KURAL_SHARE_KEY", "1") != "0"
+
+
+import time as _time
+from collections import defaultdict as _defaultdict, deque as _deque
+_hits: dict[str, _deque] = _defaultdict(_deque)
+
+
+def _limit(request: Request, bucket: str, per_hour: int, total_per_hour: int | None = None) -> None:
+    """Simple in-memory limits for public visitors, so a shared link cannot burn the owner's Gemini quota."""
+    if not _public(request):
+        return
+    ip = (request.headers.get("x-forwarded-for", "").split(",")[0].strip() or (request.client.host if request.client else "?"))
+    now = _time.monotonic()
+    for key, cap in ((f"{bucket}:{ip}", per_hour), (f"{bucket}:*", total_per_hour)):
+        if not cap:
+            continue
+        q = _hits[key]
+        while q and now - q[0] > 3600:
+            q.popleft()
+        if len(q) >= cap:
+            raise HTTPException(status_code=429, detail="This demo is busy. Please try again in a while.")
+    for key, cap in ((f"{bucket}:{ip}", per_hour), (f"{bucket}:*", total_per_hour)):
+        if cap:
+            _hits[key].append(now)
+
+
+@app.post(f"{settings.api_prefix}/prescription/read")
+async def read_prescription(payload: PrescriptionRead, request: Request) -> dict:
+    """Read the medicines from a prescription photo/PDF with the server's Gemini key (for visitors without a key)."""
+    if not _share_key():
+        raise HTTPException(status_code=503, detail="No server Gemini key")
+    _limit(request, "prescription", 10, 100)
+    import base64, json as _json
+    from google import genai
+    from google.genai import types
+    try:
+        raw = base64.b64decode(payload.data, validate=True)
+    except Exception as exc:
+        raise HTTPException(status_code=400, detail="data must be base64") from exc
+    ask = ('Read this prescription. Reply with ONLY JSON: {"patient": "...", "doctor": "...", "date": "...", "medicines": '
+           '[{"name": "...", "strength": "...", "dose": "e.g. 1-0-1", "per_day": number, "days": number or null, '
+           '"quantity": number or null}], "notes": "..."}. Use only what is written; "" if unreadable.')
+    client = genai.Client(api_key=settings.gemini_api_key)
+    from .help_rescue import cool_down, text_models
+    last = None
+    for model in text_models()[:4]:
+        try:
+            r = await asyncio.wait_for(client.aio.models.generate_content(
+                model=model, contents=[types.Part.from_bytes(data=raw, mime_type=payload.mime_type), ask],
+                config=types.GenerateContentConfig(response_mime_type="application/json")), timeout=30)
+            return _json.loads(r.text)
+        except Exception as exc:
+            last = exc
+            cool_down(model, exc)
+    raise HTTPException(status_code=502, detail=f"Could not read the prescription ({type(last).__name__})")
+
+
 @app.post(f"{settings.api_prefix}/memory/turn")
 async def memory_turn(payload: MemoryTurn, request: Request) -> dict:
     if _public(request):
@@ -381,6 +446,7 @@ async def memory_recall(payload: MemoryRecall, request: Request) -> dict:
     response_model=HelpMissionResponse,
 )
 async def create_help_mission(payload: HelpMissionRequest, request: Request) -> HelpMissionResponse:
+    _limit(request, "mission", 20, 200)
     if _public(request) and not _public_real_calls():
         payload.simulate = True
     mission = help_rescue_runtime.create_help(
@@ -403,6 +469,7 @@ async def create_help_mission(payload: HelpMissionRequest, request: Request) -> 
     response_model=CallPersonResponse,
 )
 async def create_call_person_mission(payload: CallPersonRequest, request: Request) -> CallPersonResponse:
+    _limit(request, "mission", 20, 200)
     if _public(request) and not _public_real_calls():
         payload.simulate = True
     mission = help_rescue_runtime.create_call_person(
@@ -748,6 +815,7 @@ async def web_config(request: Request) -> dict:
         "live_model": settings.gemini_live_model,
         "simulated_calls": simulate_calls() or (public and not _public_real_calls()),
         "public": public,
+        "server_key": _share_key(),
     }
 
 

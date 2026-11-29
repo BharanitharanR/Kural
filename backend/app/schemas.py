@@ -312,3 +312,9 @@ class CallPersonResponse(HelpMissionResponse):
     relationship: str
     name: str
     location: dict[str, Any] = Field(default_factory=dict)
+
+
+class PrescriptionRead(BaseModel):
+    """A prescription photo or PDF, base64, read by the server's Gemini key (for visitors without their own)."""
+    mime_type: str = Field(pattern=r"^(image/(jpeg|png|webp|heic|heif)|application/pdf)$")
+    data: str = Field(min_length=10, max_length=11_000_000)  # ~8 MB file

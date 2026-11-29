@@ -59,13 +59,18 @@ class SimulatedCalls:
         is_person = type(mission).__name__ == "CallPersonMission" and n == 0
         call_sid = f"sim-{next(self._ids)}"
         script = (CHECK_IN_LINES if getattr(mission, "check_in", False) else PERSON_LINES) if is_person else PROVIDER_LINES
-        # A help job with a call brief: Gemini plays the shopkeeper against Kural's real call prompt, so the
-        # negotiation in the studio is real model behaviour (no phone rings). Falls back to the fixed lines.
-        if not is_person and custom_prompt and getattr(mission, "brief", None):
+        # With Kural's real call prompt, Gemini plays the other side (a family member, a shop, a mechanic), so the
+        # conversation fits whatever the user asked for. No phone rings. Falls back to the fixed lines above.
+        if custom_prompt and os.getenv("KURAL_SIM_WITH_GEMINI", "1") != "0":
             try:
-                from .negotiation import simulate_shop_call
-                provider = mission.providers[mission.current_provider_index]
-                script = await simulate_shop_call(self.runtime.long_text, custom_prompt, provider.name, mission.category)
+                from .negotiation import simulate_person_call, simulate_shop_call
+                if is_person:
+                    script = await simulate_person_call(self.runtime.long_text, custom_prompt, mission.name, mission.relationship)
+                elif type(mission).__name__ == "HelpMission":
+                    provider = mission.providers[mission.current_provider_index]
+                    script = await simulate_shop_call(self.runtime.long_text, custom_prompt, provider.name, mission.category)
+                else:  # the mechanic a stranded family member needs
+                    script = await simulate_shop_call(self.runtime.long_text, custom_prompt, "a nearby mechanic", "mechanic")
             except Exception:
                 pass
         self._calls[call_sid] = (mission_id, script)

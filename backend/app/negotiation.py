@@ -309,3 +309,21 @@ Reply with ONLY a JSON array: [{{"speaker": "kural" or "shop", "text": "..."}}]"
     if len(out) < 2:
         raise ValueError("simulated call too short")
     return out
+
+
+async def simulate_person_call(text_fn: TextFn, kural_prompt: str, name: str, relationship: str) -> list[tuple[str, str]]:
+    """A simulated call to a family member: Gemini plays them against Kural's real call prompt (studio, no phone)."""
+    prompt = f"""Write a realistic phone call. Kural follows these instructions exactly:
+<<<
+{kural_prompt}
+>>>
+The other side is {name}, the user's {relationship}, in India. They answer naturally and specifically, like a real
+{relationship} would (if the instructions are about finding where they are, they describe the place with landmarks).
+Use the language the instructions say. 6 to 10 short turns; end politely.
+Reply with ONLY a JSON array: [{{"speaker": "kural" or "person", "text": "..."}}]"""
+    lines = _json(await text_fn(prompt))
+    out = [("kural" if str(l.get("speaker", "")).lower().startswith("k") else "person", str(l.get("text", "")).strip())
+           for l in lines if isinstance(l, dict) and l.get("text")]
+    if len(out) < 2:
+        raise ValueError("simulated call too short")
+    return out

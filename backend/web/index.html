@@ -13,10 +13,10 @@
     <div class="keyCard">
       <h1>KURAL</h1>
       <p class="tagline">Tell me what you want. · என்ன வேணும்னு சொல்லுங்க.</p>
-      <label for="keyInput">Your Gemini API key</label>
+      <label id="keyLabel" for="keyInput">Your Gemini API key</label>
       <input id="keyInput" type="password" autocomplete="off" spellcheck="false" placeholder="AIza…">
       <label class="check"><input id="rememberKey" type="checkbox"> Remember on this browser</label>
-      <p class="fine">The key stays in this browser and goes only to Google (Gemini Live). It is never sent to the
+      <p id="keyFine" class="fine">The key stays in this browser and goes only to Google (Gemini Live). It is never sent to the
         Kural server. Get one at <a href="https://aistudio.google.com/apikey" target="_blank" rel="noopener">aistudio.google.com/apikey</a>.</p>
       <button id="startBtn" class="primary">🎤 Start Kural</button>
       <p id="keyError" class="error" hidden></p>

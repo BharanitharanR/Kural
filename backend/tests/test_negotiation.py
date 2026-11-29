@@ -134,3 +134,26 @@ def test_public_share_link_is_simulated_and_has_no_family_memory(monkeypatch):
     assert client.post("/v1/memory/turn", json={"session_id": "x", "role": "user", "text": "hi"}, headers=pub).json() == {"saved": False}
     assert client.get("/v1/web-config", headers=pub).json()["public"] is True
     assert client.get("/v1/web-config").json()["public"] is False
+
+
+def test_public_visitors_share_the_server_key_only_through_limited_tokens(monkeypatch):
+    from fastapi.testclient import TestClient
+    from app import main
+    monkeypatch.setattr(main.settings, "gemini_api_key", "server-key")
+    minted = []
+
+    async def mint(api_key=None, model=None):
+        minted.append(api_key)
+        return {"token": "auth_tokens/x", "model": model, "expires_at": "later"}
+    monkeypatch.setattr(main, "mint_live_token", mint)
+    monkeypatch.setenv("KURAL_PUBLIC_TOKENS_PER_HOUR", "2")
+    main._hits.clear()
+    client = TestClient(main.app)
+    pub = {"X-Kural-Edge": "public", "X-Forwarded-For": "203.0.113.9"}
+    cfg = client.get("/v1/web-config", headers=pub).json()
+    assert cfg["server_key"] is True and "server-key" not in str(cfg)      # the key itself is never sent
+    assert client.post("/v1/live-token", headers=pub).json()["token"] == "auth_tokens/x"
+    assert client.post("/v1/live-token", headers=pub).status_code == 200
+    assert client.post("/v1/live-token", headers=pub).status_code == 429    # per-visitor limit
+    monkeypatch.setenv("KURAL_SHARE_KEY", "0")
+    assert client.post("/v1/live-token", headers={**pub, "X-Forwarded-For": "198.51.100.1"}).status_code == 403
