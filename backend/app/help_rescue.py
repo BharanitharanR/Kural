@@ -67,6 +67,7 @@ class CallPersonMission:
     locale: str
     steps: list[dict[str, Any]] = field(default_factory=list)
     transcript: list[dict[str, str]] = field(default_factory=list)
+    call_sids: list[str] = field(default_factory=list)
     location: dict[str, Any] = field(default_factory=dict)
     result_summary: str | None = None
     spoken_update: str | None = None
@@ -213,6 +214,17 @@ class HelpRescueRuntime:
         if mission_id in self._person_missions:
             return self._person_missions[mission_id]
         raise ValueError(f"Mission not found: {mission_id}")
+
+    def find_by_call_sid(self, call_sid: str | None) -> str | None:
+        if not call_sid:
+            return None
+        for mission in self._missions.values():
+            if call_sid in mission.call_sids:
+                return mission.mission_id
+        for mission in self._person_missions.values():
+            if call_sid in mission.call_sids:
+                return mission.mission_id
+        return None
 
     def attach_transcript(self, mission_id: str, speaker: str, language: str, text: str) -> None:
         mission = self.get(mission_id)
@@ -368,6 +380,7 @@ class HelpRescueRuntime:
                 mission.phone,
                 custom_prompt=self.voice_prompt_for_person(mission),
             )
+            mission.call_sids.append(call["call_sid"])
             mission.add_step(f"Call started with {mission.name}.")
             status = await exotel_adapter.wait_for_terminal(call["call_sid"], timeout_seconds=180)
             if status != "completed":
