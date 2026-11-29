@@ -5,9 +5,11 @@ import json
 import logging
 import os
 import re
-from dataclasses import dataclass, field
+from dataclasses import asdict, dataclass, field
 from datetime import datetime, timezone
-from typing import Any
+from typing import Any, Callable
+
+from .mission_store import MissionStore
 
 import httpx
 
@@ -50,10 +52,14 @@ class HelpMission:
     call_sids: list[str] = field(default_factory=list)
     transcript: list[dict[str, str]] = field(default_factory=list)
     created_at: str = field(default_factory=lambda: datetime.now(timezone.utc).isoformat())
+    session_id: str | None = None
+    persist_callback: Callable[[Any], None] | None = field(default=None, init=False, repr=False, compare=False)
 
     def add_step(self, text: str) -> None:
         self.steps.append({"at": datetime.now(timezone.utc).isoformat(), "text": text})
         self.spoken_update = text
+        if self.persist_callback:
+            self.persist_callback(self)
 
 
 @dataclass
@@ -72,10 +78,14 @@ class CallPersonMission:
     result_summary: str | None = None
     spoken_update: str | None = None
     created_at: str = field(default_factory=lambda: datetime.now(timezone.utc).isoformat())
+    session_id: str | None = None
+    persist_callback: Callable[[Any], None] | None = field(default=None, init=False, repr=False, compare=False)
 
     def add_step(self, text: str) -> None:
         self.steps.append({"at": datetime.now(timezone.utc).isoformat(), "text": text})
         self.spoken_update = text
+        if self.persist_callback:
+            self.persist_callback(self)
 
 
 class PlacesResolver:
@@ -212,25 +222,82 @@ class AdiyanWhatsAppAdapter:
 
 
 class HelpRescueRuntime:
-    def __init__(self, places: PlacesResolver | None = None, adiyan: AdiyanWhatsAppAdapter | None = None) -> None:
+    def __init__(self, places: PlacesResolver | None = None, adiyan: AdiyanWhatsAppAdapter | None = None, store: MissionStore | None = None) -> None:
         self._missions: dict[str, HelpMission] = {}
         self._person_missions: dict[str, CallPersonMission] = {}
+        self.store = store or MissionStore()
         self.places = places or PlacesResolver()
         self.adiyan = adiyan or AdiyanWhatsAppAdapter()
 
-    def create_help(self, problem: str, category: str, location: dict[str, Any], locale: str) -> HelpMission:
+    def create_help(self, problem: str, category: str, location: dict[str, Any], locale: str, session_id: str | None = None) -> HelpMission:
         from uuid import uuid4
-        mission = HelpMission(str(uuid4()), "searching", problem, category, locale, location)
+        mission = HelpMission(str(uuid4()), "searching", problem, category, locale, location, session_id=session_id)
+        mission.persist_callback = self._persist
         self._missions[mission.mission_id] = mission
+        self._persist(mission)
         return mission
 
-    def create_call_person(self, relationship: str, name: str, phone: str, goal: str, locale: str) -> CallPersonMission:
+    def create_call_person(self, relationship: str, name: str, phone: str, goal: str, locale: str, session_id: str | None = None) -> CallPersonMission:
         from uuid import uuid4
-        mission = CallPersonMission(str(uuid4()), "calling", relationship, name, phone, goal, locale)
+        mission = CallPersonMission(str(uuid4()), "calling", relationship, name, phone, goal, locale, session_id=session_id)
+        mission.persist_callback = self._persist
         self._person_missions[mission.mission_id] = mission
+        self._persist(mission)
+        return mission
+
+    def _persist(self, mission: HelpMission | CallPersonMission) -> None:
+        snapshot = asdict(mission)
+        snapshot.pop("persist_callback", None)
+        mission_type = "help" if isinstance(mission, HelpMission) else "call_person"
+        self.store.save(mission.mission_id, mission_type, mission.status, snapshot, mission.session_id)
+
+    def find_active(self, session_id: str) -> HelpMission | CallPersonMission | None:
+        row = self.store.active_for_session(session_id)
+        if not row:
+            return None
+        try:
+            return self.get(row["mission_id"])
+        except ValueError:
+            return None
+
+    def _from_snapshot(self, row: dict[str, Any]) -> HelpMission | CallPersonMission:
+        data = row["snapshot"]
+        if row["mission_type"] == "help":
+            mission = HelpMission(
+                mission_id=data["mission_id"], status=data["status"],
+                problem=data["problem"], category=data["category"], locale=data["locale"],
+                location=data.get("location", {}),
+                providers=[ServiceProvider(**p) for p in data.get("providers", [])],
+                steps=data.get("steps", []), result_summary=data.get("result_summary"),
+                spoken_update=data.get("spoken_update"),
+                current_provider_index=data.get("current_provider_index", 0),
+                call_sids=data.get("call_sids", []), transcript=data.get("transcript", []),
+                created_at=data.get("created_at", datetime.now(timezone.utc).isoformat()),
+                session_id=data.get("session_id"),
+            )
+        else:
+            mission = CallPersonMission(
+                mission_id=data["mission_id"], status=data["status"],
+                relationship=data["relationship"], name=data["name"], phone=data["phone"],
+                goal=data["goal"], locale=data["locale"], steps=data.get("steps", []),
+                transcript=data.get("transcript", []), call_sids=data.get("call_sids", []),
+                location=data.get("location", {}), result_summary=data.get("result_summary"),
+                spoken_update=data.get("spoken_update"),
+                created_at=data.get("created_at", datetime.now(timezone.utc).isoformat()),
+                session_id=data.get("session_id"),
+            )
+        mission.persist_callback = self._persist
         return mission
 
     def get(self, mission_id: str) -> HelpMission | CallPersonMission:
+        if mission_id not in self._missions and mission_id not in self._person_missions:
+            row = self.store.get(mission_id)
+            if row:
+                mission = self._from_snapshot(row)
+                if isinstance(mission, HelpMission):
+                    self._missions[mission_id] = mission
+                else:
+                    self._person_missions[mission_id] = mission
         if mission_id in self._missions:
             return self._missions[mission_id]
         if mission_id in self._person_missions:
@@ -246,11 +313,20 @@ class HelpRescueRuntime:
         for mission in self._person_missions.values():
             if call_sid in mission.call_sids:
                 return mission.mission_id
+        row = self.store.find_by_call_sid(call_sid)
+        if row and row["mission_type"] in {"help", "call_person"}:
+            mission = self._from_snapshot(row)
+            if isinstance(mission, HelpMission):
+                self._missions[mission.mission_id] = mission
+            else:
+                self._person_missions[mission.mission_id] = mission
+            return mission.mission_id
         return None
 
     def attach_transcript(self, mission_id: str, speaker: str, language: str, text: str) -> None:
         mission = self.get(mission_id)
         mission.transcript.append({"speaker": speaker, "language": language, "text": text})
+        self._persist(mission)
 
     async def prepare_location(self, mission: HelpMission) -> None:
         if mission.location.get("lat") is not None and mission.location.get("lng") is not None:
@@ -352,6 +428,8 @@ class HelpRescueRuntime:
                         custom_prompt=self.voice_prompt_for_provider(mission, provider),
                     )
                     mission.call_sids.append(call["call_sid"])
+            self._persist(mission)
+                    self._persist(mission)
                     status = await exotel_adapter.wait_for_terminal(call["call_sid"], timeout_seconds=180)
                 except Exception as exc:
                     logger.exception("Provider call failed provider=%s", provider.name)

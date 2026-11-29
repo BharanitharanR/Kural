@@ -5,10 +5,11 @@ from fastapi.middleware.cors import CORSMiddleware
 from .capability_registry import get_capability_registry
 from .config import get_settings
 from .guardian import guardian_service
-from .human_api import human_api_runtime
+from .human_api import HumanAPIMissionRuntime
 from .help_rescue import HelpRescueRuntime, demo_provider_phone
 from .exotel_voice import build_exotel_adapter
 from .live_token import mint_live_token
+from .mission_store import MissionStore
 from .planner import build_planner, new_request_id
 from .schemas import (
     AddMemberRequest,
@@ -37,7 +38,9 @@ from .schemas import (
 )
 
 settings = get_settings()
-help_rescue_runtime = HelpRescueRuntime()
+mission_store = MissionStore()
+help_rescue_runtime = HelpRescueRuntime(store=mission_store)
+human_api_runtime = HumanAPIMissionRuntime(store=mission_store)
 logging.basicConfig(level=logging.INFO)
 logger = logging.getLogger(__name__)
 if demo_provider_phone():
@@ -79,12 +82,40 @@ async def create_plan(payload: PlanRequest, request: Request) -> PlanResponse:
 
     request_id = new_request_id()
     try:
+        # Recover active mission context before invoking the generic planner.
+        if payload.session_id:
+            mission = human_api_runtime.find_active(payload.session_id) or help_rescue_runtime.find_active(payload.session_id)
+            if mission:
+                text = payload.text.lower()
+                if any(term in text for term in ("when", "coming", "eta", "what time", "how much", "charge", "said", "say")):
+                    if hasattr(mission, "result") and mission.result:
+                        result = mission.result
+                        if any(term in text for term in ("when", "coming", "eta", "what time")) and result.get("availability"):
+                            return PlanResponse(
+                                request_id=request_id,
+                                provider="mission-context",
+                                spoken_response=f"{mission.provider.name} said they can come at {result['availability']}.",
+                            )
+                        if any(term in text for term in ("how much", "charge")) and result.get("visit_charge_inr") is not None:
+                            return PlanResponse(
+                                request_id=request_id,
+                                provider="mission-context",
+                                spoken_response=f"The visit charge is ₹{result['visit_charge_inr']}.",
+                            )
+                    if getattr(mission, "result_summary", None):
+                        return PlanResponse(
+                            request_id=request_id,
+                            provider="mission-context",
+                            spoken_response=mission.result_summary,
+                        )
+
         planner = build_planner(settings)
         logger.info(
-            "Planning request_id=%s provider=%s client=%s",
+            "Planning request_id=%s provider=%s client=%s session=%s",
             request_id,
             planner.name,
             request.client.host if request.client else "unknown",
+            payload.session_id,
         )
         return await planner.plan(payload, request_id)
     except ValueError as exc:
@@ -182,6 +213,7 @@ async def create_help_mission(payload: HelpMissionRequest) -> HelpMissionRespons
     mission = help_rescue_runtime.create_help(
         problem=payload.problem,
         category=payload.category.value,
+        session_id=payload.session_id,
         location=payload.location.model_dump(exclude_none=True),
         locale=payload.locale,
     )
@@ -214,6 +246,7 @@ async def create_call_person_mission(payload: CallPersonRequest) -> CallPersonRe
         phone=payload.phone,
         goal=payload.goal,
         locale=payload.locale,
+        session_id=payload.session_id,
     )
     try:
         adapter = build_exotel_adapter(
@@ -265,7 +298,7 @@ async def get_help_rescue_mission_detail(mission_id: str) -> HelpMissionDetailRe
 async def create_mock_human_api_mission(
     payload: HumanAPIMissionRequest,
 ) -> HumanAPIMissionResponse:
-    mission = human_api_runtime.create(payload.goal)
+    mission = human_api_runtime.create(payload.goal, session_id=payload.session_id)
     logger.info("Created Human API mission=%s", mission.mission_id)
     mission = await human_api_runtime.run_mock_call(mission.mission_id)
     logger.info(
@@ -294,11 +327,12 @@ async def create_real_human_api_call(
             gemini_api_key=settings.gemini_api_key,
             gemini_live_model=settings.gemini_live_model,
         )
-        mission = human_api_runtime.create(payload.goal)
+        mission = human_api_runtime.create(payload.goal, session_id=payload.session_id)
         mission.provider.phone = payload.phone_number
         mission.status = "CONTACTING_PROVIDER"
         call = await adapter.start_call(mission.mission_id, payload.phone_number)
         mission.result = {"call_sid": call["call_sid"], "call_status": call["status"]}
+        human_api_runtime._persist(mission)
         logger.info(
             "Started real Human API call mission=%s call_sid=%s target=%s",
             mission.mission_id,
@@ -334,6 +368,7 @@ async def human_api_telephony_stream(websocket: WebSocket) -> None:
             try:
                 mission = human_api_runtime.get(resolved_mission_id)
                 mission.transcript.append({"speaker": speaker, "language": language, "text": text})
+                human_api_runtime._persist(mission)
             except ValueError:
                 pass
 
@@ -371,7 +406,9 @@ async def human_api_telephony_stream(websocket: WebSocket) -> None:
         )
         if bridged:
             try:
-                human_api_runtime.get(bridged).status = "CALL_COMPLETED"
+                completed = human_api_runtime.update_result_from_transcript(bridged)
+                completed.status = "CALL_COMPLETED"
+                human_api_runtime._persist(completed)
             except ValueError:
                 pass
     except WebSocketDisconnect:
@@ -405,6 +442,7 @@ async def approve_human_api_mission(
         mission = human_api_runtime.get(mission_id)
         if not payload.approved:
             mission.status = "CANCELLED"
+            human_api_runtime._persist(mission)
             return _mission_response(mission)
         mission = await human_api_runtime.approve(mission_id)
         logger.info("Human API mission=%s approved and committed", mission_id)
