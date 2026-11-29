@@ -154,21 +154,55 @@ function renderPipeline() {
   const box = $("pipeline");
   if (!scenario || !scenario.steps.length) { box.hidden = true; return; }
   box.hidden = false;
-  $("pipelineTitle").textContent = "Pipeline · " + scenario.title;
-  let activeGiven = false;
-  $("pipelineSteps").innerHTML = scenario.steps.map((st, i) => {
-    const done = st.done.some((e) => seen.has(e));
-    let cls = done ? "done" : "";
-    if (!done && !activeGiven && (i === 0 || (st.active || []).some((e) => seen.has(e)) || scenario.steps.slice(0, i).every((p) => p.done.some((e) => seen.has(e))))) { cls = "active"; activeGiven = true; }
-    const esc = (t) => String(t).replace(/[&<>"]/g, (ch) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[ch]));
-    const note = st.done.map((e) => notes[e]).find(Boolean) || (st.active || []).map((e) => notes[e]).find(Boolean);
-    const isCallStep = (st.active || []).includes("mission:calling");
-    const live = isCallStep && callLines.length && cls !== ""
-      ? `<div class="callLines">${callLines.slice(-8).map((l) => `<div><b>${l.speaker === "kural" ? "Kural" : esc(callWith || "Them")}:</b> ${esc(l.text)}${l.en ? `<div class="gloss">${esc(l.en)}</div>` : ""}</div>`).join("")}</div>` : "";
-    if (cls === "active") $("nowLine").textContent = st.label + ": " + st.detail;
-    return `<li class="${cls}"><span class="dot">${done ? "✓" : ""}</span><div><div class="label">${i + 1}. ${st.label}</div><div class="detail">${st.detail}</div>${note ? `<div class="note">${esc(note)}</div>` : ""}${live}</div></li>`;
+  $("pipelineTitle").textContent = "Kural ecosystem · " + scenario.title;
+
+  const columns = [
+    { key: "son", title: "Son's Kural app", sub: "The son abroad · voice interface" },
+    { key: "os", title: "Kural OS", sub: "Agents · memory · calls · policy" },
+    { key: "mom", title: "Mom's Kural at home", sub: "Her tablet / home device" },
+  ];
+
+  const esc = (t) => String(t ?? "").replace(/[&<>"]/g, (ch) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[ch]));
+  let activeColumn = null;
+  const rendered = columns.map((col) => {
+    const steps = scenario.steps.map((st, i) => ({ st, i })).filter(({ st }) => st.layer === col.key);
+    let activeGiven = false;
+    const cards = steps.map(({ st, i }) => {
+      const done = st.done.some((e) => seen.has(e));
+      let cls = done ? "done" : "";
+      if (!done && !activeGiven && ((st.active || []).some((e) => seen.has(e)) || scenario.steps.slice(0, i).every((p) => p.done.some((e) => seen.has(e))))) {
+        cls = "active";
+        activeGiven = true;
+        if (!activeColumn) activeColumn = col.key;
+      }
+      const note = st.done.map((e) => notes[e]).find(Boolean) || (st.active || []).map((e) => notes[e]).find(Boolean);
+      const isCallStep = (st.active || []).includes("mission:calling");
+      const live = isCallStep && callLines.length && cls !== ""
+        ? `<div class="callLines">${callLines.slice(-8).map((l) => `<div><b>${l.speaker === "kural" ? "Kural" : esc(callWith || "Them")}:</b> ${esc(l.text)}${l.en ? `<div class="gloss">${esc(l.en)}</div>` : ""}</div>`).join("")}</div>`
+        : "";
+      return `<div class="ecoStep ${cls}">
+        <div class="stepTop"><span class="stepNo">${done ? "✓" : String(i + 1).padStart(2, "0")}</span><span class="stepLabel">${esc(st.label)}</span></div>
+        <div class="stepDetail">${esc(st.detail)}</div>
+        <span class="where">${esc(st.device)}</span>
+        ${note ? `<div class="note">${esc(note)}</div>` : ""}
+        ${live}
+      </div>`;
+    }).join("");
+    return `<div class="ecoColumn ${col.key}">
+      <div class="ecoHead"><div class="device">${col.key === "os" ? "KURAL OS" : "DEVICE"}</div><h3>${esc(col.title)}</h3><p>${esc(col.sub)}</p></div>
+      <div class="ecoSteps">${cards || '<div class="ecoStep done"><div class="stepLabel">Waiting</div><div class="stepDetail">This part of the ecosystem is ready.</div></div>'}</div>
+    </div>`;
   }).join("");
-  if (scenario.steps.every((st) => st.done.some((e) => seen.has(e)))) $("nowLine").textContent = "All steps done ✓";
+
+  $("pipelineSteps").innerHTML = rendered;
+
+  const activeStep = scenario.steps.find((st) =>
+    !st.done.some((e) => seen.has(e)) && ((st.active || []).some((e) => seen.has(e)) ||
+      scenario.steps.slice(0, scenario.steps.indexOf(st)).every((p) => p.done.some((e) => seen.has(e))))
+  );
+  if (activeStep) $("nowLine").textContent = `${activeStep.device}: ${activeStep.label} · ${activeStep.detail}`;
+  else if (scenario.steps.every((st) => st.done.some((e) => seen.has(e)))) $("nowLine").textContent = "The Kural mission is complete.";
+  else $("nowLine").textContent = "Kural is ready.";
 }
 function showBrief() {
   const b = $("scenarioBrief");
