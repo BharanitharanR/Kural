@@ -703,6 +703,13 @@ _STUDIO_DIR = __import__("pathlib").Path(__import__("os").getenv("STUDIO_DIR", "
 if not _STUDIO_DIR.is_dir():
     _STUDIO_DIR = __import__("pathlib").Path(__file__).resolve().parents[2] / "docs"
 if _STUDIO_DIR.is_dir():
+    from fastapi.responses import RedirectResponse
+
+    @app.get("/studio", include_in_schema=False)
+    async def studio_without_slash() -> RedirectResponse:
+        """/studio and /studio/ both open the studio (the mount only matches /studio/...)."""
+        return RedirectResponse("/studio/")
+
     app.mount("/studio", StaticFiles(directory=_STUDIO_DIR, html=True), name="studio")
 
 _WEB_DIR = __import__("pathlib").Path(__file__).resolve().parent.parent / "web"
