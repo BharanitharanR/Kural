@@ -695,7 +695,16 @@ async def web_config() -> dict:
 
 
 # Web Kural (browser version of the tablet app). Mounted last so every API route above wins.
+from fastapi.staticfiles import StaticFiles
+
+# Kural OS site with the Scenario Studio (docs/index.html), at /studio. In docker compose the repo's docs/ folder is
+# mounted at /app/docs; STUDIO_DIR overrides. Mounted before "/" so it wins.
+_STUDIO_DIR = __import__("pathlib").Path(__import__("os").getenv("STUDIO_DIR", "/app/docs"))
+if not _STUDIO_DIR.is_dir():
+    _STUDIO_DIR = __import__("pathlib").Path(__file__).resolve().parents[2] / "docs"
+if _STUDIO_DIR.is_dir():
+    app.mount("/studio", StaticFiles(directory=_STUDIO_DIR, html=True), name="studio")
+
 _WEB_DIR = __import__("pathlib").Path(__file__).resolve().parent.parent / "web"
 if _WEB_DIR.is_dir():
-    from fastapi.staticfiles import StaticFiles
     app.mount("/", StaticFiles(directory=_WEB_DIR, html=True), name="web")

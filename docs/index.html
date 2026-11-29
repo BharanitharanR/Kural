@@ -75,7 +75,7 @@ footer{border-top:1px solid var(--line);padding:28px 0 45px;color:#666;font-size
 <footer class="wrap"><div>© 2026 Kural OS</div><div>Communication, reimagined.</div></footer>
 <script>
 "use strict";
-const KURAL_API=(window.KURAL_API||"http://localhost:8000").replace(/\/$/,"");
+const KURAL_API=(window.KURAL_API||new URLSearchParams(location.search).get("api")||(location.pathname.startsWith("/studio")?location.origin:"http://localhost:8000")).replace(/\/$/,"");
 const LIVE_URL="wss://generativelanguage.googleapis.com/ws/google.ai.generativelanguage.v1beta.GenerativeService.BidiGenerateContent";
 const $=id=>document.getElementById(id);
 let ws=null,audioCtx=null,micStream=null,micNode=null,outCtx=null,playHead=0,playing=[];
