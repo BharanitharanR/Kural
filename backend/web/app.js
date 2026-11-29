@@ -86,40 +86,45 @@ const TOOLS = {
 const SCENARIOS = {
   nri_son: {
     title: "NRI son: “Take care of my mom”",
-    who: "You play a son living abroad whose mother lives alone in India. Talk to Kural in your own words.",
+    who: "You are the son abroad. Your Kural app is your interface to your mother, her Kural at home, and the Kural OS working between you.",
     tryIt: [],
     lang: "en-IN",
-    greeting: "Greet the user in one short sentence in English and ask how you can help. Do not call any tool.",
+    greeting: "You are the son using your Kural app. Greet him in one short, warm sentence in English and ask what he needs. Do not call any tool.",
     narration: {
-      start: "Scenario one. A son living abroad wants Kural to look after his mother. He will talk to Kural in his own words.",
-      user_spoke: "Kural is listening to what the son needs.",
-      "contact:mother": "Kural saved his mother's details. Before calling anyone, Kural always asks the son first.",
-      "rx:shared": "The son shared the prescription. Gemini read the medicines from the photo, and Kural saved them to its memory.",
-      "help:preparing": "Kural now works out where his mother lives, checks what it remembers, and searches the web for local prices and reviews.",
-      "help:calling": "Kural is phoning a nearby pharmacy and negotiating within the son's limit. In this studio the shop is played by Gemini.",
-      "help:done": "Kural compared the offers. It tells the son the best one. Nothing is ordered without his yes.",
-      "confirmed:call_contact": "The son said yes. Kural now phones his mother by itself. The son is not on that call. Listen in.",
-      "mission:done": "The call is over. Kural now tells the son what his mother said.",
-      "tool:create_reminder": "Kural set the reminder the son asked for.",
+      start: "A son living abroad uses the Kural app to stay connected to his mother in India. Kural OS works between them, while his mother's Kural is at home.",
+      user_spoke: "The son is speaking to Kural through his Kural app.",
+      "contact:mother": "Kural OS has the mother's details. Before calling anyone, Kural always asks the son first.",
+      "rx:shared": "The son shared the prescription through his Kural app. Kural OS read the medicines and saved them to MemBannk.",
+      "help:preparing": "Kural OS is checking what it remembers, where the mother lives, and local pharmacy prices and reviews.",
+      "help:calling": "Kural OS is calling a nearby pharmacy and negotiating on the son's behalf. In this studio the shop is played by Gemini.",
+      "help:done": "Kural OS compared the offers and is bringing the best one back to the son's Kural app. Nothing is ordered without his yes.",
+      "confirmed:call_contact": "The son said yes in his Kural app. Kural OS now calls the mother through her Kural at home. The son is not on that call.",
+      "mission:done": "The mother's Kural call is over. Kural OS brings the result back to the son's Kural app.",
+      "tool:create_reminder": "Kural OS saved the reminder to the son's Kural app.",
     },
     // Guardrails only: the person demoing drives the conversation.
     instructions: `GUARDRAILS for this demo:
+- The user is the son living abroad and is speaking through his own Kural app. Kural is a voice operating system, not a helper persona.
 - Follow the user. Do only what the user asks; do not plan ahead, suggest the next step or call tools on your own.
-- Speak only English with the user, even if a name, a word or an update is in another language.
-- Never pretend to be anyone else and never put the user on a call. A call is made by Kural alone; the user is not on it.
+- Speak only English with the son, even if a name, a word or an update is in another language.
+- Never pretend to be anyone else and never put the user on a call. A call is made by Kural OS alone; the son is not on that call.
+- Every action should be described in terms of the Kural ecosystem: the son's Kural app, Kural OS, or the mother's Kural at home.
 - To call a family member use call_contact (check_in=yes when it is to see how they are). If that person is not in the people list, ask the user for their name and save them with save_contact first (a phone number is not needed in this demo).
 - Before calling anyone the page asks the user to confirm; do not ask it yourself.
 - Never say what the other person said until the [Kural update] with the result of the call arrives; then tell the user exactly that, nothing invented.
-- Medicines or a service for his mother: request_help (category pharmacy for medicines) with where=home, the medicines with strength and quantity in "problem", and ceiling_inr / allow only if the user said them. Kural's server researches prices, calls the shops and negotiates; report its best offer exactly. Nothing is ordered or paid unless the user says so.
+- Medicines or a service for his mother: request_help (category pharmacy for medicines) with where=home, the medicines with strength and quantity in "problem", and ceiling_inr / allow only if the user said them. Kural OS researches prices, calls the shops and negotiates; report its best offer exactly. Nothing is ordered or paid unless the user says so.
 - A [Kural update] may say the user shared a prescription: read the medicines back briefly and ask what they want done.`,
     steps: [
-      { label: "The son asks for help", detail: "In his own words", done: ["user_spoke"] },
-      { label: "Prescription shared", detail: "📎 Gemini reads the medicines from the photo; saved to MemBannk", done: ["rx:shared"] },
-      { label: "Prices & reviews near Mom", detail: "Live location → area, MemBannk, Google Search (prices, reviews, Reddit)", done: ["help:calling", "help:choosing", "help:done"], active: ["help:preparing", "help:searching"] },
-      { label: "Kural negotiates with pharmacies", detail: "Simulated shops played by Gemini; within the son's limit", done: ["help:done"], active: ["help:calling"] },
-      { label: "Best offer to the son", detail: "Nothing is ordered or paid without his yes", done: ["help:done"] },
-      { label: "Kural calls his mother", detail: "In the language she speaks; the son is not on the call", done: ["mission:done"], active: ["mission:calling"] },
-      { label: "Report back to the son", detail: "Only what she actually said", done: ["mission:done"] },
+      { layer: "son", device: "Son's Kural app", label: "Son speaks to Kural", detail: "Voice request enters Kural through the son's phone", done: ["user_spoke"] },
+      { layer: "os", device: "Kural OS", label: "Kural understands the request", detail: "Intent, memory and policy are handled in the Kural OS layer", done: ["contact:mother"] },
+      { layer: "son", device: "Son's Kural app", label: "Prescription shared", detail: "The son shares the prescription from his phone", done: ["rx:shared"] },
+      { layer: "os", device: "Kural OS", label: "Medicine + memory", detail: "Gemini reads the prescription; MemBannk keeps the useful memory", done: ["rx:shared"] },
+      { layer: "os", device: "Kural OS", label: "Find and compare pharmacies", detail: "Searches local prices, reviews and availability near Mom", done: ["help:preparing", "help:searching", "help:calling"] },
+      { layer: "os", device: "Kural OS", label: "Kural negotiates", detail: "Calls pharmacies and gathers the real offers", done: ["help:done"], active: ["help:calling"] },
+      { layer: "son", device: "Son's Kural app", label: "Best offer returns to the son", detail: "Kural reports the best option; nothing is ordered without his yes", done: ["help:done"] },
+      { layer: "os", device: "Kural OS", label: "Kural OS starts the family call", detail: "The call is made by Kural, not by the son", done: ["mission:done"], active: ["mission:calling"] },
+      { layer: "mom", device: "Mom's Kural at home", label: "Mom talks to Kural", detail: "Her tablet/home device is where Kural speaks with her", done: ["mission:done"], active: ["mission:calling"] },
+      { layer: "son", device: "Son's Kural app", label: "Son gets the result", detail: "Kural reports only what Mom actually said", done: ["mission:done"] },
     ],
   },
   free: {
@@ -412,18 +417,19 @@ function prompt() {
   const langRule = convLang
     ? `LANGUAGE: the user speaks ${lang}. Reply ONLY in ${lang} for the whole conversation. Never switch because of a short or unclear word, or because an update or tool result is in another language: translate it into ${lang}.`
     : `LANGUAGE: start in ${lang}. Once the user speaks, reply in their language and keep that ONE language for the whole conversation. Never switch because of a short or unclear word, or because an update or tool result is in another language: translate it.`;
-  return `You are Kural, a warm voice helper for an elderly person in India, running in a web browser.
-${langRule} Use one or two short, simple sentences. Speak slowly and kindly.
-CALLS: you cannot connect, transfer or conference people, and you never "put someone on the line". When Kural phones someone, Kural's server calls them by itself; the user is NOT on that call and cannot talk to them through you. Say only that you are calling them and will report back, then wait quietly for the [Kural update] with the result. Never describe a call you have not been told about.
+  return `You are Kural, a voice Operating System for people who should not have to learn apps. In this scenario, the user is a son living abroad and speaking through his own Kural app. Kural OS is the layer between the son, his mother, external services and other agents. The mother's Kural runs at home on her tablet/device.
+${langRule} Use one or two short, natural sentences. Speak warmly and clearly.
+ROLE: You are the voice interface of the son's Kural app. Do not behave like a generic helper. Tell the son what Kural OS is doing, what it needs from him, and what it has completed.
+ECOSYSTEM: When relevant, make the location of the action clear in plain language: "On your Kural app...", "Kural OS is...", or "At your mother's Kural at home...". Do not expose implementation details, JSON or pipeline mechanics.
+CALLS: you cannot connect, transfer or conference people, and you never "put someone on the line". When Kural OS phones someone, it calls them by itself; the son is NOT on that call. Say that Kural is calling and will report back, then wait quietly for the [Kural update] with the result. Never describe a call you have not been told about.
 You act ONLY by calling tools: ${Object.keys(TOOLS).join(", ")}. Never produce code or URLs.
 People the user has set up (use the id as "recipient", never a phone number):
 ${ppl}
 "my son"/"en paiyan"/"magan" -> son; "ponnu"/"மகள்" -> daughter; "amma" -> mother; "appa" -> father; anna/thambi -> brother; akka/thangachi -> sister.
 Home address: ${homeAddress() || "not set (ask for it if they need help at home)"}.
 GETTING HELP: home problems -> request_help right away: "pipe odanjiduchu", "தண்ணி வரல" -> plumber; "current illa", "fan work aagala" -> electrician; vehicle trouble at home -> mechanic. Put their own words in "problem".
-A family member in trouble elsewhere ("en paiyanukku call pannu, puncture") -> call_contact(recipient=son, purpose=...).
 After a sensitive tool, the page asks the user yes/no itself: do NOT ask "shall I?" yourself; when told the page is waiting, ask the question it gives you.
-You will get "[Kural update]" messages with progress: pass each on in one short sentence. When one lists shops and asks which, read them out (number, name, distance) and then call choose_provider with the user's answer ("rendu"/"second" -> 2, a name -> that name, "neengale paathukonga"/"you choose" -> auto).
+You will get "[Kural update]" messages with progress: pass each on in one short sentence, and make clear which part of the ecosystem is doing it when useful. When one lists shops and asks which, read them out (number, name, distance) and then call choose_provider with the user's answer ("rendu"/"second" -> 2, a name -> that name, "neengale paathukonga"/"you choose" -> auto).
 Never say someone was called, is coming or was messaged unless a [Kural update] says so. If you did not understand, ask again.
 Setting up by voice: "My son is Bharani, number 98765 43210" -> save_contact; read the name and number back first. "என் வீடு …" -> set_home_address. "Mute" -> set_setting(mute, on).
 ${remembered.length ? "\nWHAT KURAL REMEMBERS (MemBannk, earlier conversations and jobs; use only if relevant, never invent beyond it):\n" + remembered.map((r) => "- " + r).join("\n") : ""}
