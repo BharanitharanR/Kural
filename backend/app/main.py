@@ -5,10 +5,11 @@ from fastapi.middleware.cors import CORSMiddleware
 from .capability_registry import get_capability_registry
 from .config import get_settings
 from .guardian import guardian_service
-from .human_api import human_api_runtime
+from .human_api import HumanAPIMissionRuntime
 from .help_rescue import HelpRescueRuntime
 from .exotel_voice import build_exotel_adapter
 from .live_token import mint_live_token
+from .mission_store import MissionStore
 from .planner import build_planner, new_request_id
 from .schemas import (
     AddMemberRequest,
@@ -37,7 +38,9 @@ from .schemas import (
 )
 
 settings = get_settings()
-help_rescue_runtime = HelpRescueRuntime()
+mission_store = MissionStore()
+help_rescue_runtime = HelpRescueRuntime(store=mission_store)
+human_api_runtime = HumanAPIMissionRuntime(store=mission_store)
 logging.basicConfig(level=logging.INFO)
 logger = logging.getLogger(__name__)
 
