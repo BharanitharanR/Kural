@@ -93,6 +93,19 @@ class MissionStore:
             for r in rows
         ]
 
+    def find_by_call_sid(self, call_sid: str) -> dict[str, Any] | None:
+        with self._connect() as db:
+            row = db.execute(
+                "SELECT mission_id, mission_type, session_id, status, snapshot_json FROM missions WHERE snapshot_json LIKE ? LIMIT 1",
+                (f"%\"call_sid\": \"{call_sid}\"%",),
+            ).fetchone()
+        if not row:
+            return None
+        return {
+            "mission_id": row[0], "mission_type": row[1], "session_id": row[2],
+            "status": row[3], "snapshot": json.loads(row[4]),
+        }
+
     def active_for_session(self, session_id: str) -> dict[str, Any] | None:
         rows = self.list_for_session(session_id, 10)
         terminal = {"COMMITTED", "CANCELLED", "failed", "done"}
