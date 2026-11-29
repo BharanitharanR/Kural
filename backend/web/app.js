@@ -403,11 +403,13 @@ async function liveCheckInCall(id, p, a) {
     try { await serverCall(id, p, a, true); } catch (err) { update(`The call to ${p.name} could not be made: ${err.message || err}`); }
   }
 }
+// "📞 Real calls" ticked: Kural's server really dials (Exotel). Otherwise every call is simulated.
+function realCalls() { return !!$("realCalls")?.checked; }
 async function serverCall(id, p, a, checkIn) {
-  // Calls from the studio are always simulated: no real phone rings, so a number is optional.
-  const s = await api("/v1/missions/call-person", { relationship: id, name: p.name, phone: p.phone || "+910000000000",
+  const real = realCalls();
+  const s = await api("/v1/missions/call-person", { relationship: id, name: p.name, phone: real ? normalizePhone(p.phone) : (p.phone || "+910000000000"),
     goal: a.purpose, locale: convLang || (scenario && scenario.lang) || locale(), call_locale: "ta-IN",
-    session_id: sessionId, check_in: checkIn, simulate: true });
+    session_id: sessionId, check_in: checkIn, simulate: !real });
   track(s, `Calling ${p.name}`);
 }
 
@@ -810,13 +812,14 @@ async function run(name, a) {
         if (!location.address && location.lat == null) return { error: "no location: allow location in the browser, or say the home address first" };
         const ceiling = parseInt(String(a.ceiling_inr || "").replace(/\D/g, ""), 10);
         const s = await api("/v1/missions/help", { problem: a.problem, category, location, locale: convLang || locale(), session_id: sessionId,
-          simulate: true, ceiling_inr: Number.isFinite(ceiling) ? ceiling : undefined, allow: a.allow || undefined });
+          simulate: !realCalls(), ceiling_inr: Number.isFinite(ceiling) ? ceiling : undefined, allow: a.allow || undefined });
         track(s, `${category === "pharmacy" ? "Pharmacy order" : CATEGORY_TA[category] + " தேடல்"}`, "help");
         return { result: `Kural's server is now finding ${category === "pharmacy" ? "pharmacies" : category + "s"} near ${geo ? "the live location" : "home"}, checking prices and reviews, and will negotiate. Tell the user that in one sentence, then wait for the [Kural update]. Do not invent prices or shops.` };
       }
       case "call_contact": { const id = a.recipient.toLowerCase(); const p = people()[id];
         const checkIn = (a.check_in || "").toLowerCase().startsWith("y");
-        if (checkIn && scenario) liveCheckInCall(id, p, a);   // a live Gemini conversation (not awaited)
+        if (realCalls() && !normalizePhone(p.phone || "")) return { error: `To really call ${p.name}, save their phone number first (say it, or add it under People).` };
+        if (checkIn && scenario && !realCalls()) liveCheckInCall(id, p, a);   // a live Gemini conversation (not awaited)
         else await serverCall(id, p, a, checkIn);
         return { result: `Kural is now phoning ${p.name} by itself. The user is NOT on this call. Tell the user only that you are calling ${p.name} now and will tell them what she says; then wait for the [Kural update]. Do not describe the call.` }; }
       case "choose_provider": {
