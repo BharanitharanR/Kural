@@ -86,11 +86,21 @@ const SCENARIOS = {
     tryIt: ["“Kural, I'm in Dubai. Can you check on my amma in Chennai? Her name is Lakshmi.”",
             "“Ask if she took her medicines and whether she needs anything.”",
             "“Remind me to call her every evening at 7.”"],
+    lang: "en-IN",
     greeting: "The user picked the scenario: an NRI son abroad wants Kural to take care of his mother back home. Greet him in one short sentence in English and ask how you can help with his mother.",
+    narration: {
+      start: "Scenario one. Arun works in Dubai. His mother lives alone in Chennai. Watch Kural take care of her. First, Arun tells Kural what he needs.",
+      user_spoke: "Kural has understood the request. Next, it needs to know who his mother is.",
+      "contact:mother": "Kural saved his mother's name. Before calling anyone, Kural always asks Arun for permission.",
+      "confirmed:call_contact": "Arun said yes. Kural now phones his mother by itself, in Tamil. Arun is not on that call. In this demo the call is simulated.",
+      "mission:done": "The call is over. Kural now tells Arun what his mother said, in his own language.",
+      "tool:create_reminder": "Kural set a daily reminder for Arun to call his mother. That is the whole flow.",
+    },
     instructions: `SCENARIO (demo): the user is an NRI son living abroad; his mother lives alone in India. Speak to him in English (or the language he uses).
 When he asks you to check on his mother: if "mother" is not in the people list, ask her name and save her with save_contact(relationship=mother, name=...) (no phone number is needed in this demo).
-Then call_contact(recipient=mother, purpose=<what he wants you to ask her>, check_in=yes). Kural's server phones her in Tamil and reports what she said; tell him clearly, including anything she needs.
-Then offer to remind him to call her every day (create_reminder) and to keep checking on her.`,
+Then call call_contact(recipient=mother, purpose=<what he wants you to ask her>, check_in=yes) straight away. Do NOT ask "shall I call her?" yourself: the page asks him.
+Kural's server then phones her by itself, in Tamil. When the [Kural update] with her answer arrives, tell him clearly in English, including anything she needs.
+Then offer to remind him to call her every day (create_reminder).`,
     steps: [
       { label: "Hear the son's request", detail: "He asks Kural to look after his mother", done: ["user_spoke"] },
       { label: "Know who Amma is", detail: "Her name is saved by voice", done: ["contact:mother"] },
@@ -111,10 +121,16 @@ Then offer to remind him to call her every day (create_reminder) and to keep che
 };
 let scenario = null;            // the selected SCENARIOS entry
 const seen = new Set();         // events seen in this scenario run
+const notes = {};               // event -> what happened, shown under the step
+let callLines = [];             // the phone conversation of the current job, shown live
 
-function scenarioEvent(name) {
-  if (!scenario || seen.has(name)) return;
+function scenarioEvent(name, note) {
+  if (!scenario) return;
+  if (note) notes[name] = note;
+  if (seen.has(name)) { if (note) renderPipeline(); return; }
   seen.add(name); renderPipeline();
+  const line = scenario.narration && scenario.narration[name];
+  if (line) narrate(line);
 }
 function renderPipeline() {
   const box = $("pipeline");
@@ -126,8 +142,15 @@ function renderPipeline() {
     const done = st.done.some((e) => seen.has(e));
     let cls = done ? "done" : "";
     if (!done && !activeGiven && (i === 0 || (st.active || []).some((e) => seen.has(e)) || scenario.steps.slice(0, i).every((p) => p.done.some((e) => seen.has(e))))) { cls = "active"; activeGiven = true; }
-    return `<li class="${cls}"><span class="dot">${done ? "✓" : ""}</span><div><div class="label">${i + 1}. ${st.label}</div><div class="detail">${st.detail}</div></div></li>`;
+    const esc = (t) => String(t).replace(/[&<>"]/g, (ch) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[ch]));
+    const note = st.done.map((e) => notes[e]).find(Boolean) || (st.active || []).map((e) => notes[e]).find(Boolean);
+    const isCallStep = (st.active || []).includes("mission:calling");
+    const live = isCallStep && callLines.length && cls !== ""
+      ? `<div class="callLines">${callLines.slice(-6).map((l) => `<div><b>${l.speaker === "kural" ? "Kural" : esc(people().mother?.name || "Amma")}:</b> ${esc(l.text)}</div>`).join("")}</div>` : "";
+    if (cls === "active") $("nowLine").textContent = st.label + ": " + st.detail;
+    return `<li class="${cls}"><span class="dot">${done ? "✓" : ""}</span><div><div class="label">${i + 1}. ${st.label}</div><div class="detail">${st.detail}</div>${note ? `<div class="note">${esc(note)}</div>` : ""}${live}</div></li>`;
   }).join("");
+  if (scenario.steps.every((st) => st.done.some((e) => seen.has(e)))) $("nowLine").textContent = "All steps done ✓";
 }
 function showBrief() {
   const b = $("scenarioBrief");
@@ -136,8 +159,40 @@ function showBrief() {
   $("briefWho").innerHTML = scenario.who;
   $("briefTry").innerHTML = scenario.tryIt.map((t) => `<li>${t}</li>`).join("");
 }
+// ---------- narrator: a separate English male voice explaining each step ----------
+let narrating = false; const narrationQueue = [];
+function pickNarratorVoice() {
+  const vs = speechSynthesis.getVoices().filter((v) => /^en/i.test(v.lang));
+  const male = ["Daniel", "Alex", "Fred", "Google UK English Male", "Microsoft Guy", "Microsoft David", "Arthur", "Aaron", "Rishi", "Tom", "Oliver", "Male"];
+  return male.map((n) => vs.find((v) => v.name.includes(n))).find(Boolean) || vs[0] || null;
+}
+let heldAudio = [];   // Kural's audio that arrived while the narrator was talking
+function narrate(text) {
+  if (!$("narratorToggle").checked || !("speechSynthesis" in window)) return Promise.resolve();
+  return new Promise((done) => { narrationQueue.push({ text, done }); pumpNarration(); });
+}
+function pumpNarration() {
+  if (narrating || !narrationQueue.length) return;
+  if (kuralSpeaking()) { setTimeout(pumpNarration, 400); return; }   // never talk over Kural
+  const item = narrationQueue.shift();
+  const u = new SpeechSynthesisUtterance(item.text);
+  const v = pickNarratorVoice(); if (v) { u.voice = v; u.lang = v.lang; } else u.lang = "en-GB";
+  u.rate = 1.0; u.pitch = 0.85;
+  u.onend = u.onerror = () => {
+    narrating = false; item.done();
+    const h = heldAudio; heldAudio = []; h.forEach(play);    // now let Kural speak
+    setTimeout(pumpNarration, 250);
+  };
+  narrating = true; speechSynthesis.speak(u);
+}
+
 async function startScenario(id) {
   scenario = SCENARIOS[id] || null; seen.clear();
+  Object.keys(notes).forEach((k) => delete notes[k]); callLines = []; convLang = null; lastUserTurn = { text: "", at: 0 };
+  if ("speechSynthesis" in window) { speechSynthesis.cancel(); narrationQueue.length = 0; narrating = false; }
+  if (scenario && scenario.narration && scenario.narration.start) {
+    await Promise.race([narrate(scenario.narration.start), new Promise((r) => setTimeout(r, 15000))]);
+  }
   showBrief(); renderPipeline();
   if (!scenario) return;
   if (id === "nri_son" && people().mother) scenarioEvent("contact:mother");
@@ -146,11 +201,31 @@ async function startScenario(id) {
   await connect(scenario.greeting);
 }
 
+const LANG_NAMES = { "ta-IN": "Tamil", "hi-IN": "Hindi", "en-IN": "English" };
+let convLang = null;          // the user's language, locked after they first speak
+let lastUserTurn = { text: "", at: 0 };
+function detectLang(text) {
+  if (/[\u0B80-\u0BFF]/.test(text)) return "ta-IN";
+  if (/[\u0900-\u097F]/.test(text)) return "hi-IN";
+  return /[a-z]/i.test(text) ? "en-IN" : null;
+}
+function lockLanguage(text) {
+  if (convLang || text.trim().split(/\s+/).length < 3) return;
+  const l = detectLang(text);
+  if (!l) return;
+  convLang = l;
+  update(`The user speaks ${LANG_NAMES[l]}`, `From now on reply ONLY in ${LANG_NAMES[l]} for the rest of this conversation, even when an update is in another language (translate it). Do not switch because of a short or unclear reply. Do not say anything about this now.`);
+}
+
 function prompt() {
   const ppl = Object.entries(people()).map(([id, p]) => `- ${id}: ${p.name}`).join("\n") || "(none configured)";
-  const lang = { "ta-IN": "Tamil", "hi-IN": "Hindi", "en-IN": "Indian English" }[locale()] || "Tamil";
+  const lang = LANG_NAMES[convLang || (scenario && scenario.lang) || locale()] || "Tamil";
+  const langRule = convLang
+    ? `LANGUAGE: the user speaks ${lang}. Reply ONLY in ${lang} for the whole conversation. Never switch because of a short or unclear word, or because an update or tool result is in another language: translate it into ${lang}.`
+    : `LANGUAGE: start in ${lang}. Once the user speaks, reply in their language and keep that ONE language for the whole conversation. Never switch because of a short or unclear word, or because an update or tool result is in another language: translate it.`;
   return `You are Kural, a warm voice helper for an elderly person in India, running in a web browser.
-They may speak Tamil, Tanglish, Hindi, English or a mix. Start in ${lang}; then reply in the language they use, in one or two short, simple sentences. Speak slowly and kindly.
+${langRule} Use one or two short, simple sentences. Speak slowly and kindly.
+CALLS: you cannot connect, transfer or conference people, and you never "put someone on the line". When Kural phones someone, Kural's server calls them by itself; the user is NOT on that call and cannot talk to them through you. Say only that you are calling them and will report back, then wait quietly for the [Kural update] with the result. Never describe a call you have not been told about.
 You act ONLY by calling tools: ${Object.keys(TOOLS).join(", ")}. Never produce code or URLs.
 People the user has set up (use the id as "recipient", never a phone number):
 ${ppl}
@@ -228,6 +303,7 @@ async function startMic() {
     if (!ws || ws.readyState !== 1 || state !== "LISTENING" || muted) return;
     // While Kural asks for a yes/no, its own words must never be heard as the user's answer.
     if (pending && kuralSpeaking()) return;
+    if (narrating) return;                     // the narrator is not the user
     send({ realtimeInput: { audio: { mimeType: "audio/pcm;rate=16000", data: b64FromInt16(e.data) } } });
   };
   src.connect(micAnalyser); src.connect(micNode);
@@ -244,6 +320,7 @@ function ensureOut() {
   outGain.connect(outAnalyser); outAnalyser.connect(outCtx.destination);
 }
 function play(b64) {
+  if (narrating) { heldAudio.push(b64); return; }
   ensureOut();
   const pcm = int16FromB64(b64);
   const buf = outCtx.createBuffer(1, pcm.length, 24000);
@@ -256,13 +333,33 @@ function play(b64) {
   playing.push(src); src.onended = () => { playing = playing.filter((p) => p !== src); };
 }
 function clearPlayback() {
+  heldAudio = [];
   playing.forEach((p) => { try { p.stop(); } catch {} });
   playing = []; if (outCtx) playHead = outCtx.currentTime;
 }
 
 // ---------- Gemini Live session ----------
-function send(obj) { if (ws && ws.readyState === 1) ws.send(JSON.stringify(obj)); }
-function update(text, instruction = "Tell the user this in one short sentence.") {
+function send(obj) {
+  if (ws && ws.readyState === 1) {
+    ws.send(JSON.stringify(obj));
+    if (!obj.realtimeInput?.audio) modelLog("→", obj);
+  }
+}
+function modelLog(dir, obj) {
+  const el = $("modelLog"); if (!el) return;
+  let text;
+  if (obj.setup) { text = "setup: model " + obj.setup.model + ", system instructions + " + (obj.setup.tools?.[0]?.functionDeclarations?.length || 0) + " tools (shown above)"; showModelSetup(obj.setup); }
+  else text = JSON.stringify(obj, null, 1);
+  el.textContent += `${new Date().toLocaleTimeString()} ${dir} ${text}\n\n`;
+  if (el.textContent.length > 60000) el.textContent = el.textContent.slice(-50000);
+  el.scrollTop = el.scrollHeight;
+}
+function showModelSetup(setup) {
+  $("modelPrompt").textContent = setup.systemInstruction?.parts?.[0]?.text || "";
+  $("modelTools").textContent = JSON.stringify(setup.tools?.[0]?.functionDeclarations || [], null, 2);
+}
+function update(text, instruction) {
+  instruction = instruction || `Tell the user this in one short sentence, in ${LANG_NAMES[convLang || (scenario && scenario.lang) || locale()] || "their language"}.`;
   send({ realtimeInput: { text: `[Kural update, not the user] ${text}. ${instruction}` } });
 }
 function touch() { lastActivity = Date.now(); }
@@ -278,11 +375,12 @@ async function connect(greeting) {
   // scenarios) must not wipe out the new one.
   const sock = new WebSocket(`${LIVE_URL}?key=${encodeURIComponent(key)}`);
   ws = sock;
-  sock.onopen = () => sock.send(JSON.stringify(setupMessage(store.get("model", config.live_model))));
+  sock.onopen = () => { const setup = setupMessage(store.get("model", config.live_model)); sock.send(JSON.stringify(setup)); modelLog("→", setup); };
   sock.onmessage = async (ev) => {
     if (ws !== sock) return;
     const text = typeof ev.data === "string" ? ev.data : await ev.data.text();
     let msg; try { msg = JSON.parse(text); } catch { return; }
+    if (msg.toolCall || msg.setupComplete || msg.goAway) modelLog("←", msg);
     handle(msg, greeting); greeting = null;
   };
   sock.onclose = (ev) => {
@@ -322,8 +420,16 @@ async function handle(msg, greeting) {
       if (pending && heardDuringConfirm) {
         heardDuringConfirm = false;
         update("The user's reply was not a clear yes or no, so nothing was done yet",
-          "Ask again in one short sentence: they can say 'சரி' to go ahead or 'வேண்டாம்' to cancel. Do not call any tool.");
+          talkLang() === "en-IN" ? "Ask again in one short English sentence: they can say yes to go ahead or no to cancel. Do not call any tool."
+            : "Ask again in one short sentence: they can say 'சரி' to go ahead or 'வேண்டாம்' to cancel. Do not call any tool.");
       }
+      if (userText.trim()) {
+        lastUserTurn = { text: userText.trim(), at: Date.now() };
+        lockLanguage(userText);
+        scenarioEvent("user_spoke", "You: “" + userText.trim().slice(0, 90) + "”");
+        modelLog("←", { heard_user_say: userText.trim() });
+      }
+      if (kuralText.trim()) modelLog("←", { kural_said: kuralText.trim() });
       log("user", userText); log("kural", kuralText); userText = ""; kuralText = "";
     }
   }
@@ -346,7 +452,20 @@ function validate(call) {
   return null;
 }
 
+function talkLang() { return convLang || (scenario && scenario.lang) || locale(); }
 function confirmationText(name, a) {
+  if (talkLang() === "en-IN") {
+    const rel = (r) => (r || "").toLowerCase().replace("_", " ");
+    switch (name) {
+      case "request_help": return `Shall I find a ${a.category || "helper"} near home and call them? (${a.problem})`;
+      case "call_contact": { const p = people()[a.recipient.toLowerCase()]; return `Shall I call your ${rel(a.recipient)} ${p ? p.name : ""} now? (${a.purpose})`; }
+      case "set_home_address": return `Your home address: ${a.address}. Shall I save it?`;
+      case "save_contact": { const ph = a.phone ? normalizePhone(a.phone) : null; return `Your ${rel(a.relationship)}: ${a.name}${ph ? ", number " + spoken(ph) : ""}. Shall I save that?`; }
+      case "remove_contact": return `Remove your ${rel(a.relationship)}?`;
+      case "set_setting": return "Shall I mute the microphone?";
+    }
+    return "Shall I go ahead?";
+  }
   switch (name) {
     case "request_help": { const c = CATEGORIES.includes((a.category || "").toLowerCase()) ? a.category.toLowerCase() : "other";
       return `வீட்டுக்கு பக்கத்துல ஒரு ${CATEGORY_TA[c]}-ஐ தேடி call பண்ணட்டுமா? (${a.problem})`; }
@@ -371,6 +490,11 @@ function precheck(name, a) {
 }
 
 async function onToolCall(calls) {
+  if (userText.trim()) {
+    lastUserTurn = { text: userText.trim(), at: Date.now() };
+    lockLanguage(userText);
+    scenarioEvent("user_spoke", "You: “" + userText.trim().slice(0, 90) + "”");
+  }
   touch(); log("user", userText); userText = "";
   if (pending) { respond(calls.map((c) => ({ id: c.id, name: c.name, response: { error: "busy: waiting for the user's yes or no" } }))); return; }
   const results = [];
@@ -382,7 +506,15 @@ async function onToolCall(calls) {
     if (problem) { results.push({ id: call.id, name: call.name, response: { error: problem } }); continue; }
     if (TOOLS[call.name].sensitive && !(call.name === "set_setting" && a.value.toLowerCase() === "off")) {
       if (pending) { results.push({ id: call.id, name: call.name, response: { error: "one thing at a time: ask again after the user answers" } }); continue; }
-      // Answer Gemini now ("waiting"), then let the user's own voice decide.
+      // The user may already have said yes to Kural's own question just before this ("yes, please call her").
+      const prior = lastUserTurn;
+      if (Date.now() - prior.at < 25000 && prior.text.split(/\s+/).length <= 8 && interpretYesNo(prior.text) === "YES") {
+        lastUserTurn = { text: "", at: 0 };
+        scenarioEvent("confirmed:" + call.name, "You said: “" + prior.text + "”");
+        results.push({ id: call.id, name: call.name, response: await run(call.name, a) });
+        continue;
+      }
+      // Otherwise answer Gemini now ("waiting"), then let the user's own voice decide.
       const q = confirmationText(call.name, a);
       results.push({ id: call.id, name: call.name, response: { status: "waiting_for_user_confirmation", say_to_user: q,
         instruction: "Ask the user this question now. Do not call any tool. The page will report the result." } });
@@ -398,7 +530,7 @@ async function answer(yes) {
   if (!pending) return;
   const { call } = pending; pending = null; hideConfirm();
   if (!yes) { update(`${call.name}: the user said no; nothing was done`); return; }
-  scenarioEvent("confirmed:" + call.name);
+  scenarioEvent("confirmed:" + call.name, "You said yes");
   const r = await run(call.name, call.args || {});
   update(`${call.name}: ${r.result || r.error}`);
 }
@@ -422,14 +554,16 @@ async function run(name, a) {
       case "set_setting": setMuted(a.value.toLowerCase() === "on"); return { result: a.value.toLowerCase() === "on" ? "muted; the mic turns off now" : "unmuted" };
       case "request_help": {
         const category = CATEGORIES.includes(a.category.toLowerCase()) ? a.category.toLowerCase() : "other";
-        const s = await api("/v1/missions/help", { problem: a.problem, category, location: { address: homeAddress() }, locale: locale(), session_id: sessionId, simulate: true });
+        const s = await api("/v1/missions/help", { problem: a.problem, category, location: { address: homeAddress() }, locale: convLang || locale(), session_id: sessionId, simulate: true });
         track(s, `${CATEGORY_TA[category]} தேடல்`); return { result: "searching for help near home; updates will follow" };
       }
       case "call_contact": { const id = a.recipient.toLowerCase(); const p = people()[id];
         // Calls from the studio are always simulated: no real phone rings, so a number is optional.
         const s = await api("/v1/missions/call-person", { relationship: id, name: p.name, phone: p.phone || "+910000000000",
-          goal: a.purpose, locale: "ta-IN", session_id: sessionId, check_in: (a.check_in || "").toLowerCase().startsWith("y"), simulate: true });
-        track(s, `${p.name}-க்கு call`); return { result: `calling ${p.name}; updates will follow` }; }
+          goal: a.purpose, locale: convLang || (scenario && scenario.lang) || locale(), call_locale: "ta-IN",
+          session_id: sessionId, check_in: (a.check_in || "").toLowerCase().startsWith("y"), simulate: true });
+        track(s, `Calling ${p.name}`);
+        return { result: `Kural's server is now phoning ${p.name} by itself. The user is NOT on this call. Tell the user only that you are calling ${p.name} now and will tell them what she says; then wait for the [Kural update]. Do not describe the call.` }; }
       case "choose_provider": {
         if (!mission || mission.status !== "choosing") return { error: "nothing to choose right now" };
         const s = await api(`/v1/missions/${encodeURIComponent(mission.mission_id)}/choice`, { choice: a.choice });
@@ -452,7 +586,7 @@ function remind(time, text) {
   if (m1) ms = +m1[1] * (m1[2].startsWith("h") ? 3600000 : 60000);
   else if (m2) { const d = new Date(); d.setHours(+m2[1], +m2[2], 0, 0); if (d <= new Date()) d.setDate(d.getDate() + 1); ms = d - new Date(); }
   if (ms == null) return { error: "say a time like 'in 10 minutes' or '18:30'" };
-  scenarioEvent("tool:create_reminder");
+  scenarioEvent("tool:create_reminder", `Reminder: ${time}: ${text}`);
   if ("Notification" in window && Notification.permission === "default") Notification.requestPermission();
   setTimeout(() => {
     if ("Notification" in window && Notification.permission === "granted") new Notification("Kural", { body: text });
@@ -473,14 +607,19 @@ async function poll() {
   try { applyMission(await api(`/v1/missions/${encodeURIComponent(mission.mission_id)}`)); } catch {}
 }
 function applyMission(s) {
-  mission = s; renderMission(); scenarioEvent("mission:" + s.status);
+  mission = s; renderMission();
   const finished = s.status === "done" || s.status === "failed";
+  callLines = s.transcript || [];
+  scenarioEvent("mission:" + s.status, finished ? s.result_summary : null);
+  renderPipeline();
   if (finished) clearInterval(missionTimer);
-  const say = s.spoken_update || (finished ? s.result_summary : null);
+  // Only the outcome (or a shortlist to choose from) goes to the model. In-between steps are shown on screen only,
+  // so the model never improvises a call it hasn't been told about.
+  const say = s.status === "choosing" ? s.spoken_update : finished ? (s.result_summary || s.spoken_update) : null;
   if (say && say !== lastSpoken) {
     lastSpoken = say; log("kural", say);
     if (s.status === "choosing") update(say, "Read these options to the user slowly and ask which one to call, or whether Kural should choose. When they answer, call choose_provider.");
-    else update(say);
+    else update(`Result of the call: ${say}`);
   }
 }
 const STATE_TA = { searching: "தேடறேன்…", calling: "Call பண்றேன்…", messaging: "WhatsApp அனுப்பறேன்…", waiting: "பதிலுக்கு காத்திருக்கேன்…", choosing: "எதை கூப்பிடட்டும்?", done: "முடிஞ்சது ✓", failed: "முடியல" };
@@ -513,12 +652,12 @@ function renderMission() {
 function showConfirm(q) {
   const el = $("confirmCard"); el.hidden = false;
   el.innerHTML = `<div class="q">${q.replace(/[&<>]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;" }[c]))}</div>
-    <div class="say">🎤 சொல்லுங்க: “சரி” அல்லது “வேண்டாம்”</div><div class="row"><button class="link" id="tapConfirm">Tap instead</button></div>`;
+    <div class="say">${talkLang() === "en-IN" ? "🎤 Say “yes” or “no”" : "🎤 சொல்லுங்க: “சரி” அல்லது “வேண்டாம்”"}</div><div class="row"><button class="link" id="tapConfirm">Tap instead</button></div>`;
   $("tapConfirm").addEventListener("click", () => {
     $("tapConfirm").parentElement.innerHTML = `<button class="primary" id="yesBtn">சரி</button><button class="outline" id="noBtn">Cancel</button>`;
     $("yesBtn").onclick = () => answer(true); $("noBtn").onclick = () => answer(false);
   });
-  status("சொல்லுங்க: “சரி” அல்லது “வேண்டாம்”");
+  status(talkLang() === "en-IN" ? "Say “yes” or “no”" : "சொல்லுங்க: “சரி” அல்லது “வேண்டாம்”");
 }
 function hideConfirm() { $("confirmCard").hidden = true; setState(state); }
 
@@ -527,7 +666,7 @@ function status(t) { $("status").textContent = t; }
 function setState(s) {
   state = s;
   if (muted) status("Mute ஆகியிருக்கு. Mic ஆஃப்.");
-  else if (pending) status("சொல்லுங்க: “சரி” அல்லது “வேண்டாம்”");
+  else if (pending) status(talkLang() === "en-IN" ? "Say “yes” or “no”" : "சொல்லுங்க: “சரி” அல்லது “வேண்டாம்”");
   else status({ OFF: "பேச அலையை தொடுங்க · Tap the wave to talk", CONNECTING: "இணைக்கிறேன்…", LISTENING: "கேட்கிறேன்… பேசுங்க" }[s]);
   $("muteBtn").textContent = muted ? "🎤 Mic ஆன் பண்ணு" : "🔇 Mute";
   $("muteBtn").className = muted ? "primary" : "outline";

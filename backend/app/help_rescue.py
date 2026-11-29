@@ -91,6 +91,8 @@ class CallPersonMission:
     session_id: str | None = None
     # True: a wellbeing check-in (talk, then report). False: the rescue flow (location -> mechanic).
     check_in: bool = False
+    # Language spoken ON the call; None = same as locale (the language of the report to the user).
+    call_locale: str | None = None
     persist_callback: Callable[[Any], None] | None = field(default=None, init=False, repr=False, compare=False)
 
     def add_step(self, text: str, spoken: str | None = None) -> None:
@@ -347,10 +349,11 @@ class HelpRescueRuntime:
         return mission
 
     def create_call_person(self, relationship: str, name: str, phone: str, goal: str, locale: str,
-                           session_id: str | None = None, check_in: bool = False) -> CallPersonMission:
+                           session_id: str | None = None, check_in: bool = False,
+                           call_locale: str | None = None) -> CallPersonMission:
         from uuid import uuid4
         mission = CallPersonMission(str(uuid4()), "calling", relationship, name, phone, goal, locale,
-                                    session_id=session_id, check_in=check_in)
+                                    session_id=session_id, check_in=check_in, call_locale=call_locale)
         mission.persist_callback = self._persist
         self._person_missions[mission.mission_id] = mission
         self._persist(mission)
@@ -565,7 +568,7 @@ class HelpRescueRuntime:
                 "how they are feeling, whether they have eaten and taken their medicines, and whether they need anything "
                 "(groceries, a doctor, a repair, someone to visit). Listen patiently and repeat back anything they need. "
                 "Do not promise that something has been arranged. Keep it short, kind and unhurried, then say goodbye. "
-                + language_rule(mission.locale)
+                + language_rule(mission.call_locale or mission.locale)
             )
         return (
             f"You are Kural calling {mission.name}, the user's {mission.relationship}. "
@@ -578,7 +581,7 @@ class HelpRescueRuntime:
             "then end the call. Never say you have already told anyone, arranged help, or that someone is coming: "
             "none of that has happened yet. "
             "Keep the conversation calm, short, and natural. "
-            + language_rule(mission.locale)
+            + language_rule(mission.call_locale or mission.locale)
         )
 
     def get_voice_prompt(self, mission_id: str) -> str:

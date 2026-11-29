@@ -71,3 +71,15 @@ main { max-width: 1100px; margin: 0 auto; padding: 0 32px 40px; display: flex; f
 .pipeline li.done .dot { background: var(--leaf); border-color: var(--leaf); }
 .pipeline li.done .label { color: var(--leaf); }
 @keyframes pulse { 0%, 100% { box-shadow: 0 0 0 0 rgba(184,70,46,.5); } 50% { box-shadow: 0 0 0 8px rgba(184,70,46,0); } }
+
+.narr { margin-left: 8px; white-space: nowrap; }
+.nowLine { margin-top: 8px; font-size: 17px; color: var(--ink); }
+.nowLine:not(:empty)::before { content: "Now: "; font-weight: 700; color: var(--terracotta); }
+.pipeline li .note { font-size: 15px; margin-top: 3px; color: var(--ink); }
+.pipeline li .callLines { margin: 6px 0 0; padding: 8px 10px; background: #fff; border-radius: 10px; font-size: 14px; display: grid; gap: 4px; }
+.pipeline li .callLines b { color: var(--terracotta); }
+.panel.wide { width: min(760px, 100%); }
+.panel pre { white-space: pre-wrap; word-break: break-word; font-size: 12.5px; background: #faf7f1; border: 1px solid var(--mist); border-radius: 10px; padding: 10px; max-height: 32vh; overflow: auto; }
+.panel details summary { cursor: pointer; font-weight: 700; margin: 10px 0 6px; }
+.logHead { margin-top: 12px; }
+.modelLog { flex: 1; max-height: none !important; }

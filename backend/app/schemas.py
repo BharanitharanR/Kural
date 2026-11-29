@@ -254,6 +254,8 @@ class CallPersonRequest(BaseModel):
     # they said. Otherwise the rescue flow: find out where they are and send a mechanic if they need one.
     check_in: bool = False
     simulate: bool = False
+    # Language to speak ON the call (e.g. Tamil for mom); `locale` is the language of the report back to the user.
+    call_locale: str | None = Field(default=None, max_length=24)
 
 
 class HelpMissionResponse(BaseModel):
@@ -264,6 +266,8 @@ class HelpMissionResponse(BaseModel):
     spoken_update: str | None = None
     # Present while status == "choosing": [{index, name, distance_m, rating, open_now, address}]. No phone numbers.
     options: list[dict[str, Any]] = Field(default_factory=list)
+    # What was said on the phone so far ({speaker: kural|person, text}), so the studio can show the call live.
+    transcript: list[dict[str, Any]] = Field(default_factory=list)
 
 
 class HelpChoiceRequest(BaseModel):

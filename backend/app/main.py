@@ -291,6 +291,7 @@ def _help_response(mission) -> HelpMissionResponse:
         result_summary=mission.result_summary,
         spoken_update=mission.spoken_update,
         options=getattr(mission, "options", []),
+        transcript=[{"speaker": t.get("speaker"), "text": t.get("text", "")} for t in getattr(mission, "transcript", [])][-40:],
     )
 
 
@@ -361,6 +362,7 @@ async def create_call_person_mission(payload: CallPersonRequest) -> CallPersonRe
         locale=payload.locale,
         session_id=payload.session_id,
         check_in=payload.check_in,
+        call_locale=payload.call_locale,
     )
     adapter = _help_call_adapter(payload.simulate)
 

@@ -29,6 +29,7 @@
       <button class="link" data-panel="conversation">Conversation</button>
       <button class="link" data-panel="people">People</button>
       <button class="link" data-panel="settings">Settings</button>
+      <button class="link" data-panel="modelPanel">Model</button>
     </nav>
   </header>
 
@@ -41,6 +42,7 @@
         <option value="nri_son">NRI son: “Take care of my mom”</option>
         <option value="free">Free conversation</option>
       </select>
+      <label class="check narr"><input id="narratorToggle" type="checkbox" checked> 🎙 Narrator</label>
     </section>
     <section id="scenarioBrief" class="brief" hidden>
       <div id="briefWho" class="who"></div>
@@ -49,6 +51,7 @@
     </section>
     <section id="pipeline" class="pipeline" hidden>
       <div class="pipeHead"><span id="pipelineTitle">Pipeline</span><span class="simTag">calls simulated</span></div>
+      <div id="nowLine" class="nowLine"></div>
       <ol id="pipelineSteps"></ol>
     </section>
     <p id="simBanner" class="banner" hidden>Phone calls are simulated on this server: no real phone will ring.</p>
@@ -88,6 +91,15 @@
     <label>Live model <input id="modelInput" spellcheck="false"></label>
     <button id="forgetKey" class="outline">Forget my Gemini key</button>
     <p class="fine">Server: <span id="serverInfo"></span></p>
+  </aside>
+
+  <!-- What Kural's model actually gets: instructions, tools, and every message (audio left out). -->
+  <aside id="modelPanel" class="panel wide" hidden>
+    <div class="panelHead"><h2>What the model sees</h2><button class="link close">✕</button></div>
+    <details open><summary>System instructions (sent when the voice session starts)</summary><pre id="modelPrompt"></pre></details>
+    <details><summary>Tools the model can call</summary><pre id="modelTools"></pre></details>
+    <div class="logHead"><b>Messages</b> <span class="fine">→ page to model · ← model to page · audio not shown</span></div>
+    <pre id="modelLog" class="modelLog"></pre>
   </aside>
 
   <script src="app.js"></script>
