@@ -324,12 +324,13 @@ class ExotelVoiceAdapter:
                         pacer.put(tail)
 
             async def hang_up_when_done() -> None:
-                # Never cut a live conversation: after NUDGE_S of quiet Kural is asked to answer or check the person
-                # is still there; it hangs up only after HANGUP_S of quiet, or a few seconds after a goodbye.
+                # Kural never hangs up by default: the person ends the call (Exotel's TimeLimit caps it at 300 s).
+                # After NUDGE_S of quiet Kural is asked to answer or check the person can hear it. The automatic
+                # hang-ups below are off unless set above 0: after HANGUP_S of quiet, BYE_S after a goodbye, MAX_S.
                 nudge_s = float(os.getenv("CALL_NUDGE_SILENCE_S", "12"))
-                quiet_s = float(os.getenv("CALL_HANGUP_SILENCE_S", "45"))
-                bye_s = float(os.getenv("CALL_GOODBYE_SILENCE_S", "5"))
-                max_s = float(os.getenv("CALL_MAX_SECONDS", "240"))
+                quiet_s = float(os.getenv("CALL_HANGUP_SILENCE_S", "0")) or float("inf")
+                bye_s = float(os.getenv("CALL_GOODBYE_SILENCE_S", "0")) or float("inf")
+                max_s = float(os.getenv("CALL_MAX_SECONDS", "0")) or float("inf")
                 while True:
                     await asyncio.sleep(1)
                     now = _time.monotonic()
