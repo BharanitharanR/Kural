@@ -200,22 +200,27 @@ class AdiyanWhatsAppAdapter:
 
 
 class HelpRescueRuntime:
-    def __init__(self, places: PlacesResolver | None = None, adiyan: AdiyanWhatsAppAdapter | None = None) -> None:
+    def __init__(self, places: PlacesResolver | None = None, adiyan: AdiyanWhatsAppAdapter | None = None, store: MissionStore | None = None) -> None:
         self._missions: dict[str, HelpMission] = {}
         self._person_missions: dict[str, CallPersonMission] = {}
+        self.store = store or MissionStore()
         self.places = places or PlacesResolver()
         self.adiyan = adiyan or AdiyanWhatsAppAdapter()
 
-    def create_help(self, problem: str, category: str, location: dict[str, Any], locale: str) -> HelpMission:
+    def create_help(self, problem: str, category: str, location: dict[str, Any], locale: str, session_id: str | None = None) -> HelpMission:
         from uuid import uuid4
-        mission = HelpMission(str(uuid4()), "searching", problem, category, locale, location)
+        mission = HelpMission(str(uuid4()), "searching", problem, category, locale, location, session_id=session_id)
+        mission.persist_callback = self._persist
         self._missions[mission.mission_id] = mission
+        self._persist(mission)
         return mission
 
-    def create_call_person(self, relationship: str, name: str, phone: str, goal: str, locale: str) -> CallPersonMission:
+    def create_call_person(self, relationship: str, name: str, phone: str, goal: str, locale: str, session_id: str | None = None) -> CallPersonMission:
         from uuid import uuid4
-        mission = CallPersonMission(str(uuid4()), "calling", relationship, name, phone, goal, locale)
+        mission = CallPersonMission(str(uuid4()), "calling", relationship, name, phone, goal, locale, session_id=session_id)
+        mission.persist_callback = self._persist
         self._person_missions[mission.mission_id] = mission
+        self._persist(mission)
         return mission
 
     def get(self, mission_id: str) -> HelpMission | CallPersonMission:
