@@ -33,7 +33,7 @@ A person should not need to know:
 
 Kural changes the interaction model:
 
-~~~
+```
 Traditional
 
 Person
@@ -64,13 +64,13 @@ Action
 Verification
   ↓
 Result
-~~~
+```
 
 **Apps were designed around what computers can do. Kural is designed around what people want done.**
 
 ---
 
-# The Three Things Kural OS Can Do
+# Three Use Cases
 
 ## 1. Connect people to people
 
@@ -86,7 +86,7 @@ Kural doesn't create a reminder and forget about it.
 
 It creates a communication mission.
 
-~~~
+```
 Son
  │
  │ "Check on Amma"
@@ -104,7 +104,7 @@ Kural OS
  ├── Call Uncle
  │
  └── Report result to Son
-~~~
+```
 
 The important part is not the phone call.
 
@@ -139,7 +139,7 @@ Kural does not simply try one phone call and report failure.
 
 It works through the available communication paths.
 
-~~~
+```
 Father
   │
   │ "Find my son"
@@ -165,7 +165,7 @@ KURAL OS
           │
           ▼
         Father
-~~~
+```
 
 The principle is simple:
 
@@ -203,14 +203,14 @@ The mechanic responds naturally.
 
 Kural can speak the language appropriate for the conversation, extract the useful information, and return it to the user:
 
-~~~json
+```json
 {
   "availability": "18:00",
   "visit_charge_inr": 200,
   "repair_cost": "after inspection",
   "language": "hi-IN"
 }
-~~~
+```
 
 Kural then tells the user:
 
@@ -222,7 +222,7 @@ Only after the user approves does Kural commit the action.
 
 Traditional software:
 
-~~~
+```
 AI
  ↓
 API
@@ -230,11 +230,11 @@ API
 Service
  ↓
 Result
-~~~
+```
 
 Kural:
 
-~~~
+```
 AI
  ↓
 Human API
@@ -244,7 +244,7 @@ Person
 Conversation
  ↓
 Result
-~~~
+```
 
 **If a service doesn't have an API, Kural calls it.**
 
@@ -276,7 +276,7 @@ These three use cases look different.
 
 They are actually the same problem.
 
-~~~
+```
                          KURAL OS
                             │
                        USER INTENT
@@ -300,7 +300,7 @@ They are actually the same problem.
                        FOLLOW-THROUGH
                             │
                          RESULT
-~~~
+```
 
 Kural connects:
 
@@ -316,7 +316,7 @@ The common abstraction is **communication with intent and follow-through**.
 
 # Kural OS Architecture
 
-~~~
+```
                          YOU
                           │
                           │ Voice
@@ -349,7 +349,7 @@ The common abstraction is **communication with intent and follow-through**.
                           │
                           ▼
                          YOU
-~~~
+```
 
 Kural separates **understanding** from **execution**.
 
@@ -387,7 +387,7 @@ Instead of configuring spending rules through menus:
 
 Kural converts these statements into structured configuration and policy.
 
-~~~
+```
 VOICE
   ↓
 Configuration Intent
@@ -397,7 +397,7 @@ Policy
 Validation
   ↓
 Persistent Configuration
-~~~
+```
 
 The principle:
 
@@ -415,7 +415,7 @@ Example:
 
 The mission can move through:
 
-~~~
+```
 MISSION_CREATED
       ↓
 DISCOVERING_PROVIDER
@@ -431,7 +431,7 @@ AWAITING_APPROVAL
 COMMITTED
       ↓
 VERIFIED
-~~~
+```
 
 A mission can also fail, expire, or be cancelled.
 
@@ -511,9 +511,9 @@ The separation allows Kural OS to evolve beyond a single device.
 
 You need Docker and a Gemini API key.
 
-~~~bash
+```bash
 docker compose up --build
-~~~
+```
 
 Open:
 
@@ -527,7 +527,7 @@ The local demo can run with simulated calls so that the entire experience works 
 
 For real Human API calls, configure:
 
-~~~env
+```env
 HELP_SIMULATE_CALLS=0
 
 EXOTEL_API_KEY=...
@@ -538,16 +538,16 @@ EXOTEL_NUMBER=...
 KURAL_PUBLIC_URL=https://your-public-kural-url
 
 GEMINI_API_KEY=...
-~~~
+```
 
 Then:
 
-~~~bash
+```bash
 docker compose down
 docker compose up --build
-~~~
+```
 
-For local development, \`KURAL_PUBLIC_URL\` must be reachable by the telephony provider. A localhost URL is not sufficient for an external telephony service.
+For local development, `KURAL_PUBLIC_URL` must be reachable by the telephony provider. A localhost URL is not sufficient for an external telephony service.
 
 The Android application can run separately against the backend.
 
@@ -561,7 +561,7 @@ It is trying to change the interaction model between people and the digital worl
 
 Today:
 
-~~~
+```
 Person
  ↓
 Phone
@@ -571,13 +571,13 @@ Apps
 Services
  ↓
 People
-~~~
+```
 
 The person has to understand the system.
 
 Kural reverses that relationship:
 
-~~~
+```
 Person
  ↓
 Intent
@@ -585,7 +585,7 @@ Intent
 Kural OS
  ↓
 World
-~~~
+```
 
 The OS understands the person.
 
