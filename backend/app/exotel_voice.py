@@ -98,10 +98,34 @@ class ExotelVoiceAdapter:
 
         return {"call_sid": call_sid, "status": call.get("Status", "queued")}
 
-    async def bridge(self, websocket: WebSocket, mission_id: str) -> None:
+    async def bridge(self, websocket: WebSocket, mission_id: str | None, resolve_mission=None) -> str | None:
+        """Bridge an answered Exotel call to Gemini Live.
+
+        Exotel drops query parameters from StreamUrl, so the call is identified from Exotel's
+        "start" event (call_sid / custom_parameters) via resolve_mission(call_sid, params) -> mission_id.
+        Returns the mission id that was bridged, or None if the call could not be matched.
+        """
         import websockets
 
         await websocket.accept()
+
+        # Exotel sends "connected" then "start" before any media.
+        stream_sid = None
+        for _ in range(5):
+            first = json.loads(await websocket.receive_text())
+            if first.get("event") == "start":
+                start = first.get("start") or {}
+                stream_sid = first.get("stream_sid") or start.get("stream_sid")
+                call_sid = start.get("call_sid") or first.get("call_sid")
+                params = start.get("custom_parameters") or {}
+                mission_id = mission_id or params.get("mission_id")
+                if not mission_id and resolve_mission is not None:
+                    mission_id = resolve_mission(call_sid, params)
+                logger.info("Exotel stream started call_sid=%s matched_mission=%s", call_sid, bool(mission_id))
+                break
+        if not mission_id:
+            await websocket.close(code=1008, reason="unknown call")
+            return None
 
         gemini_url = (
             "wss://generativelanguage.googleapis.com/ws/"
@@ -178,6 +202,14 @@ class ExotelVoiceAdapter:
                     elif event_type == "stop":
                         break
 
+            out_buffer = bytearray()
+
+            async def send_audio(pcm8: bytes) -> None:
+                message = {"event": "media", "media": {"payload": base64.b64encode(pcm8).decode("ascii")}}
+                if stream_sid:
+                    message["stream_sid"] = stream_sid
+                await websocket.send_text(json.dumps(message))
+
             async def gemini_to_exotel() -> None:
                 async for raw in gemini:
                     message = json.loads(raw)
@@ -190,17 +222,21 @@ class ExotelVoiceAdapter:
                             continue
 
                         pcm24 = base64.b64decode(inline_data["data"])
-                        pcm8 = _resample_pcm16(pcm24, 24000, 8000)
-                        if pcm8:
-                            await websocket.send_text(json.dumps({
-                                "event": "media",
-                                "media": {
-                                    "payload": base64.b64encode(pcm8).decode("ascii")
-                                },
-                            }))
+                        out_buffer.extend(_resample_pcm16(pcm24, 24000, 8000))
+                        # Exotel wants multiples of 320 bytes (20 ms @ 8 kHz PCM16), >= 3200 bytes per message.
+                        while len(out_buffer) >= 3200:
+                            chunk = bytes(out_buffer[:3200])
+                            del out_buffer[:3200]
+                            await send_audio(chunk)
+                    if message.get("serverContent", {}).get("turnComplete") and out_buffer:
+                        tail = bytes(out_buffer)
+                        del out_buffer[:]
+                        tail += b"\x00" * ((320 - len(tail) % 320) % 320)
+                        await send_audio(tail)
 
             import asyncio
             await asyncio.gather(exotel_to_gemini(), gemini_to_exotel())
+        return mission_id
 
 
 def build_exotel_adapter(

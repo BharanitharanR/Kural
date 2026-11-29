@@ -176,10 +176,13 @@ async def create_real_human_api_call(
 
 @app.websocket(f"{settings.api_prefix}/missions/human-api/telephony/stream")
 async def human_api_telephony_stream(websocket: WebSocket) -> None:
+    # Exotel strips query parameters from StreamUrl, so mission_id is usually absent here;
+    # the adapter then matches the call by Exotel's call_sid from the "start" event.
     mission_id = websocket.query_params.get("mission_id")
-    if not mission_id:
-        await websocket.close(code=1008, reason="mission_id is required")
-        return
+
+    def resolve_mission(call_sid: str | None, params: dict) -> str | None:
+        return human_api_runtime.find_by_call_sid(call_sid) if call_sid else None
+
     try:
         adapter = build_exotel_adapter(
             api_key=settings.exotel_api_key,
@@ -190,21 +193,15 @@ async def human_api_telephony_stream(websocket: WebSocket) -> None:
             gemini_api_key=settings.gemini_api_key,
             gemini_live_model=settings.gemini_live_model,
         )
-        mission = human_api_runtime.get(mission_id)
-        mission.status = "CONVERSATION"
-        await adapter.bridge(websocket, mission_id)
-        mission.status = "CALL_COMPLETED"
+        if mission_id:
+            human_api_runtime.get(mission_id)  # unknown ids are rejected
+        bridged = await adapter.bridge(websocket, mission_id, resolve_mission)
+        if bridged:
+            human_api_runtime.get(bridged).status = "CALL_COMPLETED"
     except WebSocketDisconnect:
-        try:
-            human_api_runtime.get(mission_id).status = "CALL_COMPLETED"
-        except ValueError:
-            pass
+        pass
     except Exception:
-        logger.exception("Human API telephony bridge failed mission=%s", mission_id)
-        try:
-            human_api_runtime.get(mission_id).status = "CALL_FAILED"
-        except ValueError:
-            pass
+        logger.exception("Human API telephony bridge failed")
         if websocket.client_state.value != "DISCONNECTED":
             await websocket.close(code=1011, reason="telephony bridge failed")
 
