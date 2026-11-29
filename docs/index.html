@@ -63,13 +63,13 @@ footer{border-top:1px solid var(--line);padding:28px 0 45px;color:#666;font-size
 </style>
 </head>
 <body>
-<nav><div class="wrap nav"><a class="brand" href="#">Kural<b>OS</b></a><div class="links"><a href="#why">Why</a><a href="#missions">Missions</a><a href="#cases">Use cases</a><a href="#vision">Vision</a></div><a class="pill" href="#cases">See the idea</a></div></nav>
+<nav><div class="wrap nav"><a class="brand" href="#">Kural<b>OS</b></a><div class="links"><a href="#why">Why</a><a href="#missions">Missions</a><a href="#cases">Use cases</a><a href="#vision">Vision</a></div><a class="pill" href="https://exciting-shock-unvented.ngrok-free.dev/kural/" target="_blank" rel="noopener">🎤 Try Kural live ↗</a></div></nav>
 <main>
 <section class="hero" id="top"><div class="wrap">
 <div class="eyebrow"><span class="dot"></span>A new communication layer for India</div>
 <h1>The communication<br><span>reimagined.</span></h1>
 <p>Kural OS is an operating system for communicating with the world. You speak what you want. Kural figures out who, what, how, and follows through.</p>
-<div class="buttons"><a class="btn primary" href="#cases">Explore Kural OS ↓</a><a class="btn" href="#architecture">How it works</a></div>
+<div class="buttons"><a class="btn primary" href="https://exciting-shock-unvented.ngrok-free.dev/kural/" target="_blank" rel="noopener">🎤 Try Kural live ↗</a><a class="btn" href="#cases">Explore Kural OS ↓</a><a class="btn" href="#architecture">How it works</a></div>
 <div class="voice"><div class="voicehead"><span>KURAL OS</span><span>LISTENING</span></div><div class="stage"><div class="orb"></div><div class="wave"><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i></div></div><div style="text-align:center;color:#aaa;font-size:13px">Speak naturally. Kural handles the rest.</div></div>
 </div></section>
 <section id="why"><div class="wrap"><div class="eyebrow2">The problem</div><h2>India doesn't need another app.</h2><p class="lead">India already has phones, apps, UPI, maps, messaging, marketplaces and thousands of services. The problem is that people still have to navigate them.</p>
@@ -135,7 +135,9 @@ footer{border-top:1px solid var(--line);padding:28px 0 45px;color:#666;font-size
 <footer class="wrap"><div>© 2026 Kural OS</div><div>Communication, reimagined.</div></footer>
 <script>
 "use strict";
-const KURAL_API=(window.KURAL_API||new URLSearchParams(location.search).get("api")||(location.pathname.startsWith("/studio")?location.origin:"http://localhost:8000")).replace(/\/$/,"");
+const KURAL_LIVE="https://exciting-shock-unvented.ngrok-free.dev/kural";
+const KURAL_API=(window.KURAL_API||new URLSearchParams(location.search).get("api")||(location.pathname.startsWith("/studio")?location.origin:location.hostname.endsWith("github.io")?KURAL_LIVE:"http://localhost:8000")).replace(/\/$/,"");
+{const f=window.fetch.bind(window);window.fetch=(u,o={})=>String(u).startsWith(KURAL_LIVE)?f(u,{...o,headers:{...(o.headers||{}),"ngrok-skip-browser-warning":"1"}}):f(u,o);}
 const LIVE_URL="wss://generativelanguage.googleapis.com/ws/google.ai.generativelanguage.v1beta.GenerativeService.BidiGenerateContentConstrained";
 const $=id=>document.getElementById(id);
 let ws=null,audioCtx=null,micStream=null,micNode=null,outCtx=null,playHead=0,playing=[];
@@ -214,7 +216,7 @@ async function onMessage(ev){
     }
   }
 }
-async function start(){if(started)return;status("CONNECTING");try{const tok=await fetch(KURAL_API+"/v1/live-token",{method:"POST",headers:{"Content-Type":"application/json"},body:"{}"}).then(async r=>{if(!r.ok)throw new Error(await r.text());return r.json()});await startMic();outCtx=outCtx||new AudioContext({sampleRate:24000});await outCtx.resume();ws=new WebSocket(LIVE_URL+"?access_token="+encodeURIComponent(tok.token));ws.onopen=()=>send(setup(tok.model));ws.onmessage=onMessage;ws.onclose=()=>{started=false;status("TAP ANYWHERE TO RESTART")};ws.onerror=()=>{started=false;status("VOICE CONNECTION FAILED")};}catch(e){started=false;status("START KURAL BY TAPPING HERE");$("studioHint").textContent="Run Kural on localhost:8000 with GEMINI_API_KEY configured.";}}
+async function start(){if(started)return;status("CONNECTING");try{const tok=await fetch(KURAL_API+"/v1/live-token",{method:"POST",headers:{"Content-Type":"application/json"},body:"{}"}).then(async r=>{if(!r.ok)throw new Error(await r.text());return r.json()});await startMic();outCtx=outCtx||new AudioContext({sampleRate:24000});await outCtx.resume();ws=new WebSocket(LIVE_URL+"?access_token="+encodeURIComponent(tok.token));ws.onopen=()=>send(setup(tok.model));ws.onmessage=onMessage;ws.onclose=()=>{started=false;status("TAP ANYWHERE TO RESTART")};ws.onerror=()=>{started=false;status("VOICE CONNECTION FAILED")};}catch(e){started=false;status("START KURAL BY TAPPING HERE");$("studioHint").textContent=KURAL_API===KURAL_LIVE?"The live Kural server is offline right now. Please try again later.":"Run Kural on localhost:8000 with GEMINI_API_KEY configured.";}}
 $("phoneActivity").addEventListener("click",start);
 $("liveConversation").addEventListener("click",start);
 $("kuralNotification").addEventListener("click",start);
