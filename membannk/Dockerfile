@@ -17,6 +17,11 @@ RUN apt-get update \
         libegl1 \
         libgl1 \
         libdbus-1-3 \
+        libfreetype6 \
+        libfontconfig1 \
+        libharfbuzz0b \
+        libpng16-16 \
+        libexpat1 \
         libxkbcommon0 \
         libxkbcommon-x11-0 \
         libx11-xcb1 \
