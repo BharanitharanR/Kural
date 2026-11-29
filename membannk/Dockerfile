@@ -1,16 +1,19 @@
 FROM python:3.12-slim
+
 ENV PYTHONDONTWRITEBYTECODE=1 \
     PYTHONUNBUFFERED=1 \
     MEMBANNK_HOST=0.0.0.0 \
     MEMBANNK_PORT=8000 \
     MEMBANNK_DATA_DIR=/data \
-    QT_QPA_PLATFORM=offscreen
+    QT_QPA_PLATFORM=offscreen \
+    HF_HOME=/models/huggingface     TRANSFORMERS_CACHE=/models/huggingface/transformers     TORCH_HOME=/models/torch
 
 WORKDIR /app
 
-# MemBannk imports its PySide6/Qt desktop UI even when running only the HTTP
-# server. Keep this container headless, but provide the Qt runtime libraries
-# required by QtCore/QtGui/QtWidgets.
+# MemBannk's current app.py imports Qt at module load, even when the container
+# only runs the REST/MCP server. Keep the container headless but satisfy Qt's
+# shared-library requirements. The build-time ldd/import check below guards
+# against missing native libraries.
 RUN apt-get update \
     && apt-get install -y --no-install-recommends \
         libglib2.0-0 \
@@ -38,13 +41,36 @@ RUN apt-get update \
         libxi6 \
         libsm6 \
         libice6 \
+        libgomp1 \
+        ffmpeg \
+        git \
     && rm -rf /var/lib/apt/lists/*
 
-RUN pip install --no-cache-dir membannk==0.1.1 uvicorn
+# Install the published MemBannk package. Its pyproject dependencies include
+# txtai workflows, Docling, PySide6, FastAPI, MCP and ngrok.
+RUN pip install --no-cache-dir --prefer-binary membannk==0.1.1
 
-# Fail the image build instead of discovering a missing Qt shared library
-# only after docker compose has started the stack.
-RUN python -c "import PySide6.QtCore; import PySide6.QtWidgets; import membannk.app; print('MemBannk server import OK')"
+# Check native Qt dependencies and application import during image build.
+RUN python - <<'PY'
+import glob
+import os
+import subprocess
+import PySide6
+from PySide6 import QtCore, QtGui, QtWidgets
+from membannk import app
+
+qt_lib = os.path.join(os.path.dirname(PySide6.__file__), "Qt", "lib")
+libraries = glob.glob(os.path.join(qt_lib, "*.so"))
+missing = []
+for library in libraries:
+    result = subprocess.run(["ldd", library], capture_output=True, text=True)
+    if "not found" in result.stdout:
+        missing.append((library, result.stdout))
+if missing:
+    raise SystemExit("\n".join(f"{path}\n{output}" for path, output in missing))
+print("MemBannk package, Qt modules and app import OK")
+PY
 
 EXPOSE 8000
+
 CMD ["uvicorn", "membannk.app:server_app", "--host", "0.0.0.0", "--port", "8000"]
