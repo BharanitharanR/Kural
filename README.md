@@ -70,6 +70,16 @@ Result
 
 ---
 
+## Run the no-key demo
+
+Kural opens directly into an interactive demo. No `.env` file or API key is needed to view the main screen and explore sample missions. Sample cab, food, parking, local-service and family missions use illustrative data only. They do not contact real providers, place calls, book rides, order food or make payments.
+
+```bash
+docker compose up --build
+```
+
+Open http://localhost:8000. Type a request or choose a sample mission. Browser speech recognition is available where the browser supports it. Live Gemini voice is optional and can be configured later in Settings. The MemBannk sidecar is optional and can be started separately with `docker compose --profile memory up --build`.
+
 # Three Use Cases
 
 ## 1. Connect people to people
