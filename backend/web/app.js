@@ -6,6 +6,12 @@
 "use strict";
 
 const $ = (id) => document.getElementById(id);
+// Where Kural's backend is. Served by the backend itself: same origin (relative paths). Served from GitHub Pages:
+// only the backend calls go to the live Kural server behind ngrok (or ?api=<url>); the page itself stays on Pages.
+const KURAL_LIVE_BACKEND = "https://exciting-shock-unvented.ngrok-free.dev/kural/";
+const API_BASE = (new URLSearchParams(location.search).get("api") || (location.hostname.endsWith("github.io") ? KURAL_LIVE_BACKEND : "")).replace(/([^/])$/, "$1/");
+function apiUrl(path) { return API_BASE + path; }
+function apiHeaders(extra) { return { ...(extra || {}), ...(API_BASE.includes("ngrok") ? { "ngrok-skip-browser-warning": "1" } : {}) }; }
 const LIVE_URL = "wss://generativelanguage.googleapis.com/ws/google.ai.generativelanguage.v1beta.GenerativeService.BidiGenerateContent";
 const IDLE_MS = 120000;
 
@@ -308,7 +314,7 @@ async function readPrescription(file) {
     const meds = (rx.medicines || []).map((m) => `${m.name} ${m.strength || ""} (${m.dose || (m.per_day ? m.per_day + "/day" : "")}${m.quantity ? ", qty " + m.quantity : ""})`.replace(/\s+/g, " ").trim());
     modelLog("←", { prescription: rx });
     scenarioEvent("rx:shared", "Medicines: " + (meds.join("; ") || "could not read"));
-    fetch("v1/memory/fact", { method: "POST", headers: { "Content-Type": "application/json" },
+    fetch(apiUrl("v1/memory/fact"), { method: "POST", headers: apiHeaders({ "Content-Type": "application/json" }),
       body: JSON.stringify({ kind: "prescription", text: `Prescription${rx.patient ? " for " + rx.patient : ""}${rx.date ? " dated " + rx.date : ""}: ${meds.join("; ")}. ${rx.notes || ""}`, tags: ["mother", "medicines", "prescription"] }) }).catch(() => {});
     if (state === "LISTENING") update(`The user shared a prescription photo. Medicines read from it: ${meds.join("; ") || "nothing readable"}`,
       `In English, read the medicines back briefly and ask what they would like Kural to do. Do not call any tool.`);
@@ -606,7 +612,7 @@ function touch() { lastActivity = Date.now(); }
 let remembered = [];
 function rememberTurn(role, text) {
   if (!text || !text.trim()) return;
-  fetch("v1/memory/turn", { method: "POST", headers: { "Content-Type": "application/json" },
+  fetch(apiUrl("v1/memory/turn"), { method: "POST", headers: apiHeaders({ "Content-Type": "application/json" }),
     body: JSON.stringify({ session_id: sessionId, role, text: text.trim().slice(0, 4000) }) }).catch(() => {});
 }
 async function recallMemory() {
@@ -868,7 +874,7 @@ function remind(time, text) {
 
 // ---------- missions (backend) ----------
 async function api(path, body) {
-  const r = await fetch(path, body ? { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) } : {});
+  const r = await fetch(apiUrl(path), body ? { method: "POST", headers: apiHeaders({ "Content-Type": "application/json" }), body: JSON.stringify(body) } : { headers: apiHeaders() });
   if (!r.ok) throw new Error(`server ${r.status}: ${(await r.text()).slice(0, 160)}`);
   return r.json();
 }
@@ -1045,7 +1051,10 @@ $("forgetKey").addEventListener("click", () => { sessionStorage.removeItem("kura
 idleTimer = setInterval(() => { if (state === "LISTENING" && !pending && !kuralSpeaking() && Date.now() - lastActivity > IDLE_MS) disconnect(); }, 5000);
 
 (async () => {
-  try { config = { ...config, ...(await api("v1/web-config")) }; } catch {}
+  try { config = { ...config, ...(await api("v1/web-config")) }; } catch { config.offline = !!API_BASE; }
+  if (location.hostname.endsWith("github.io")) {   // on GitHub Pages: a link back to the Kural OS story
+    const a = document.createElement("a"); a.href = "about.html"; a.textContent = "About"; a.className = "link"; document.querySelector("header nav")?.appendChild(a);
+  }
   $("simBanner").hidden = !config.simulated_calls;
   // Opened through the public share link: calls are always simulated, so the "Real calls" switch is hidden.
   if (config.public) { const rc = $("realCalls"); if (rc) { rc.checked = false; rc.closest("label").hidden = true; } }
@@ -1054,7 +1063,8 @@ idleTimer = setInterval(() => { if (state === "LISTENING" && !pending && !kuralS
   renderPeople(); setState("OFF");
   // The main screen shows straight away; without any Gemini key a "key not set" banner explains what's missing.
   updateKeyBanner();
-  status(geminiKey() || config.server_key ? "Tap the wave and talk to Kural, or pick a scenario above" : "Add your Gemini key to talk to Kural");
+  status(config.offline ? "Kural's live server is offline right now. Please try again later."
+    : geminiKey() || config.server_key ? "Tap the wave and talk to Kural, or pick a scenario above" : "Add your Gemini key to talk to Kural");
   // Browsers only allow the mic and sound after a tap, so Kural always starts from this button.
   if (geminiKey()) { $("keyInput").placeholder = "Saved key will be used (or paste a new one)"; $("rememberKey").checked = true; }
   else if (config.server_key) {
