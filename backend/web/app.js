@@ -303,7 +303,7 @@ async function readPrescription(file) {
     const meds = (rx.medicines || []).map((m) => `${m.name} ${m.strength || ""} (${m.dose || (m.per_day ? m.per_day + "/day" : "")}${m.quantity ? ", qty " + m.quantity : ""})`.replace(/\s+/g, " ").trim());
     modelLog("←", { prescription: rx });
     scenarioEvent("rx:shared", "Medicines: " + (meds.join("; ") || "could not read"));
-    fetch("/v1/memory/fact", { method: "POST", headers: { "Content-Type": "application/json" },
+    fetch("v1/memory/fact", { method: "POST", headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ kind: "prescription", text: `Prescription${rx.patient ? " for " + rx.patient : ""}${rx.date ? " dated " + rx.date : ""}: ${meds.join("; ")}. ${rx.notes || ""}`, tags: ["mother", "medicines", "prescription"] }) }).catch(() => {});
     if (state === "LISTENING") update(`The user shared a prescription photo. Medicines read from it: ${meds.join("; ") || "nothing readable"}`,
       `In English, read the medicines back briefly and ask what they would like Kural to do. Do not call any tool.`);
@@ -407,7 +407,7 @@ async function liveCheckInCall(id, p, a) {
 function realCalls() { return !!$("realCalls")?.checked; }
 async function serverCall(id, p, a, checkIn) {
   const real = realCalls();
-  const s = await api("/v1/missions/call-person", { relationship: id, name: p.name, phone: real ? normalizePhone(p.phone) : (p.phone || "+910000000000"),
+  const s = await api("v1/missions/call-person", { relationship: id, name: p.name, phone: real ? normalizePhone(p.phone) : (p.phone || "+910000000000"),
     goal: a.purpose, locale: convLang || (scenario && scenario.lang) || locale(), call_locale: "ta-IN",
     session_id: sessionId, check_in: checkIn, simulate: !real });
   track(s, `Calling ${p.name}`);
@@ -601,13 +601,13 @@ function touch() { lastActivity = Date.now(); }
 let remembered = [];
 function rememberTurn(role, text) {
   if (!text || !text.trim()) return;
-  fetch("/v1/memory/turn", { method: "POST", headers: { "Content-Type": "application/json" },
+  fetch("v1/memory/turn", { method: "POST", headers: { "Content-Type": "application/json" },
     body: JSON.stringify({ session_id: sessionId, role, text: text.trim().slice(0, 4000) }) }).catch(() => {});
 }
 async function recallMemory() {
   try {
     const q = "family mother medicines prescription limits pharmacy shops prices recent jobs " + (scenario ? scenario.title : "");
-    const r = await Promise.race([api("/v1/memory/recall", { query: q, limit: 6 }), new Promise((_, no) => setTimeout(() => no(new Error("slow")), 3000))]);
+    const r = await Promise.race([api("v1/memory/recall", { query: q, limit: 6 }), new Promise((_, no) => setTimeout(() => no(new Error("slow")), 3000))]);
     remembered = (r.items || []).slice(0, 6);
   } catch { remembered = []; }
 }
@@ -811,7 +811,7 @@ async function run(name, a) {
         const location = geo ? { ...geo, address: homeAddress() || undefined } : { address: homeAddress(), source: "home" };
         if (!location.address && location.lat == null) return { error: "no location: allow location in the browser, or say the home address first" };
         const ceiling = parseInt(String(a.ceiling_inr || "").replace(/\D/g, ""), 10);
-        const s = await api("/v1/missions/help", { problem: a.problem, category, location, locale: convLang || locale(), session_id: sessionId,
+        const s = await api("v1/missions/help", { problem: a.problem, category, location, locale: convLang || locale(), session_id: sessionId,
           simulate: !realCalls(), ceiling_inr: Number.isFinite(ceiling) ? ceiling : undefined, allow: a.allow || undefined });
         track(s, `${category === "pharmacy" ? "Pharmacy order" : CATEGORY_TA[category] + " தேடல்"}`, "help");
         return { result: `Kural's server is now finding ${category === "pharmacy" ? "pharmacies" : category + "s"} near ${geo ? "the live location" : "home"}, checking prices and reviews, and will negotiate. Tell the user that in one sentence, then wait for the [Kural update]. Do not invent prices or shops.` };
@@ -824,7 +824,7 @@ async function run(name, a) {
         return { result: `Kural is now phoning ${p.name} by itself. The user is NOT on this call. Tell the user only that you are calling ${p.name} now and will tell them what she says; then wait for the [Kural update]. Do not describe the call.` }; }
       case "choose_provider": {
         if (!mission || mission.status !== "choosing") return { error: "nothing to choose right now" };
-        const s = await api(`/v1/missions/${encodeURIComponent(mission.mission_id)}/choice`, { choice: a.choice });
+        const s = await api(`v1/missions/${encodeURIComponent(mission.mission_id)}/choice`, { choice: a.choice });
         applyMission(s); return { result: "picked; calling them now" };
       }
     }
@@ -870,7 +870,7 @@ function liveLocation() {
 }
 async function poll() {
   if (!mission) return;
-  try { applyMission(await api(`/v1/missions/${encodeURIComponent(mission.mission_id)}`)); } catch {}
+  try { applyMission(await api(`v1/missions/${encodeURIComponent(mission.mission_id)}`)); } catch {}
 }
 function applyMission(s) {
   mission = s; renderMission();
@@ -909,7 +909,7 @@ function renderMission() {
     $("tapChoose").parentElement.innerHTML = mission.options.map((o) => `<button class="primary" data-pick="${o.index}">${o.index}. ${esc(o.name)}</button>`).join("") +
       `<button class="outline" data-pick="auto">நீங்களே தேர்ந்தெடுங்க</button>`;
     el.querySelectorAll("[data-pick]").forEach((b) => b.addEventListener("click", async () => {
-      try { applyMission(await api(`/v1/missions/${encodeURIComponent(mission.mission_id)}/choice`, { choice: b.dataset.pick })); } catch (e) { log("kural", String(e)); }
+      try { applyMission(await api(`v1/missions/${encodeURIComponent(mission.mission_id)}/choice`, { choice: b.dataset.pick })); } catch (e) { log("kural", String(e)); }
     }));
   });
 }
@@ -1020,8 +1020,10 @@ $("forgetKey").addEventListener("click", () => { sessionStorage.removeItem("kura
 idleTimer = setInterval(() => { if (state === "LISTENING" && !pending && !kuralSpeaking() && Date.now() - lastActivity > IDLE_MS) disconnect(); }, 5000);
 
 (async () => {
-  try { config = { ...config, ...(await api("/v1/web-config")) }; } catch {}
+  try { config = { ...config, ...(await api("v1/web-config")) }; } catch {}
   $("simBanner").hidden = !config.simulated_calls;
+  // Opened through the public share link: calls are always simulated, so the "Real calls" switch is hidden.
+  if (config.public) { const rc = $("realCalls"); if (rc) { rc.checked = false; rc.closest("label").hidden = true; } }
   $("modelInput").value = store.get("model", config.live_model);
   $("serverInfo").textContent = location.origin + (config.simulated_calls ? " · simulated calls" : " · real calls (Exotel)");
   renderPeople(); setState("OFF");

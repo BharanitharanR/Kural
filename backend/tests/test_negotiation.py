@@ -114,3 +114,23 @@ def test_best_offer_respects_ceiling():
               {"provider": "B", "can_help": True, "total_inr": 650, "within_ceiling": False},
               {"provider": "C", "can_help": False}]
     assert negotiation.best_offer(offers)["provider"] == "A"
+
+
+def test_public_share_link_is_simulated_and_has_no_family_memory(monkeypatch):
+    from fastapi.testclient import TestClient
+    from app import main
+    seen = {}
+
+    def adapter(simulate=False):
+        seen["simulate"] = simulate
+        raise main.HTTPException(status_code=503, detail="stop here")
+    monkeypatch.setattr(main, "_help_call_adapter", adapter)
+    client = TestClient(main.app)
+    pub = {"X-Kural-Edge": "public"}
+    body = {"problem": "medicines", "category": "pharmacy", "location": {"address": "Adyar, Chennai"}, "simulate": False}
+    client.post("/v1/missions/help", json=body, headers=pub)
+    assert seen["simulate"] is True                      # a stranger can never make Exotel dial
+    assert client.post("/v1/memory/recall", json={"query": "mother"}, headers=pub).json() == {"items": []}
+    assert client.post("/v1/memory/turn", json={"session_id": "x", "role": "user", "text": "hi"}, headers=pub).json() == {"saved": False}
+    assert client.get("/v1/web-config", headers=pub).json()["public"] is True
+    assert client.get("/v1/web-config").json()["public"] is False

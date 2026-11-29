@@ -340,22 +340,38 @@ def _call_person_response(mission) -> CallPersonResponse:
     )
 
 
+def _public(request: Request) -> bool:
+    """True for requests that came in through the public share link (nginx sets X-Kural-Edge: public). Strangers get
+    simulated calls only and no access to this family's MemBannk memory."""
+    return request.headers.get("x-kural-edge", "").lower() == "public"
+
+
+def _public_real_calls() -> bool:
+    return _os.getenv("KURAL_PUBLIC_REAL_CALLS", "0") == "1"
+
+
 @app.post(f"{settings.api_prefix}/memory/turn")
-async def memory_turn(payload: MemoryTurn) -> dict:
+async def memory_turn(payload: MemoryTurn, request: Request) -> dict:
+    if _public(request):
+        return {"saved": False}
     """The web studio talks to Gemini from the browser; it saves each turn here so MemBannk sees it too."""
     await memory.append_turn(f"web-{payload.session_id}", payload.role, mask_phones(payload.text))
     return {"saved": True}
 
 
 @app.post(f"{settings.api_prefix}/memory/fact")
-async def memory_fact(payload: MemoryFact) -> dict:
+async def memory_fact(payload: MemoryFact, request: Request) -> dict:
+    if _public(request):
+        return {"saved": False}
     """Something Kural should remember (the family's limits, Mom's medicines, ...), tagged, in MemBannk."""
     await memory.save_fact(payload.kind, payload.text, payload.tags)
     return {"saved": True}
 
 
 @app.post(f"{settings.api_prefix}/memory/recall")
-async def memory_recall(payload: MemoryRecall) -> dict:
+async def memory_recall(payload: MemoryRecall, request: Request) -> dict:
+    if _public(request):
+        return {"items": []}
     """What Kural knows that matches the query, as short lines (POST: the query never goes in a URL)."""
     return {"items": await memory.recall_context(payload.query, payload.limit)}
 
@@ -364,7 +380,9 @@ async def memory_recall(payload: MemoryRecall) -> dict:
     f"{settings.api_prefix}/missions/help",
     response_model=HelpMissionResponse,
 )
-async def create_help_mission(payload: HelpMissionRequest) -> HelpMissionResponse:
+async def create_help_mission(payload: HelpMissionRequest, request: Request) -> HelpMissionResponse:
+    if _public(request) and not _public_real_calls():
+        payload.simulate = True
     mission = help_rescue_runtime.create_help(
         problem=payload.problem,
         category=payload.category.value,
@@ -384,7 +402,9 @@ async def create_help_mission(payload: HelpMissionRequest) -> HelpMissionRespons
     f"{settings.api_prefix}/missions/call-person",
     response_model=CallPersonResponse,
 )
-async def create_call_person_mission(payload: CallPersonRequest) -> CallPersonResponse:
+async def create_call_person_mission(payload: CallPersonRequest, request: Request) -> CallPersonResponse:
+    if _public(request) and not _public_real_calls():
+        payload.simulate = True
     mission = help_rescue_runtime.create_call_person(
         relationship=payload.relationship,
         name=payload.name,
@@ -721,11 +741,13 @@ async def list_guardian_events(family_id: str) -> list[GuardianEventResponse]:
 
 
 @app.get(f"{settings.api_prefix}/web-config")
-async def web_config() -> dict:
+async def web_config(request: Request) -> dict:
     """What the browser version needs to know. No secrets: the user's own Gemini key stays in their browser."""
+    public = _public(request)
     return {
         "live_model": settings.gemini_live_model,
-        "simulated_calls": simulate_calls(),
+        "simulated_calls": simulate_calls() or (public and not _public_real_calls()),
+        "public": public,
     }
 
 
