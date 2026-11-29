@@ -291,6 +291,14 @@ class HelpRescueRuntime:
         for mission in self._person_missions.values():
             if call_sid in mission.call_sids:
                 return mission.mission_id
+        row = self.store.find_by_call_sid(call_sid)
+        if row and row["mission_type"] in {"help", "call_person"}:
+            mission = self._from_snapshot(row)
+            if isinstance(mission, HelpMission):
+                self._missions[mission.mission_id] = mission
+            else:
+                self._person_missions[mission.mission_id] = mission
+            return mission.mission_id
         return None
 
     def attach_transcript(self, mission_id: str, speaker: str, language: str, text: str) -> None:
