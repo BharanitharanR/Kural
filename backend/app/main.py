@@ -124,6 +124,15 @@ async def create_plan(payload: PlanRequest, request: Request) -> PlanResponse:
                             return response
 
         planner = build_planner(settings)
+        memory_hits = await memory.recall(conversation_id, payload.text, limit=4)
+        planner_payload = payload
+        if memory_hits:
+            memory_context = "\n".join(f"- {hit}" for hit in memory_hits)
+            planner_payload = payload.model_copy(
+                update={
+                    "text": f"[Relevant Kural memory]\n{memory_context}\n\n[Current user request]\n{payload.text}"
+                }
+            )
         logger.info(
             "Planning request_id=%s provider=%s client=%s session=%s",
             request_id,
@@ -131,7 +140,7 @@ async def create_plan(payload: PlanRequest, request: Request) -> PlanResponse:
             request.client.host if request.client else "unknown",
             payload.session_id,
         )
-        response = await planner.plan(payload, request_id)
+        response = await planner.plan(planner_payload, request_id)
         await memory.append_turn(conversation_id, "assistant", response.spoken_response)
         return response
     except ValueError as exc:
