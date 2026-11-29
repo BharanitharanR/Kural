@@ -11,6 +11,7 @@ from .help_rescue import HelpRescueRuntime, demo_provider_phone
 from .exotel_voice import build_exotel_adapter
 from .live_token import mint_live_token
 from .mission_store import MissionStore
+from .memory import memory
 from .simulated_calls import SimulatedCalls, simulate_calls
 from .planner import build_planner, new_request_id
 from .schemas import (
@@ -86,6 +87,8 @@ async def create_plan(payload: PlanRequest, request: Request) -> PlanResponse:
         raise HTTPException(status_code=413, detail="Request text is too long")
 
     request_id = new_request_id()
+    conversation_id = payload.session_id or "default"
+    await memory.append_turn(conversation_id, "user", payload.text)
     try:
         # Recover active mission context before invoking the generic planner.
         if payload.session_id:
@@ -96,23 +99,29 @@ async def create_plan(payload: PlanRequest, request: Request) -> PlanResponse:
                     if hasattr(mission, "result") and mission.result:
                         result = mission.result
                         if any(term in text for term in ("when", "coming", "eta", "what time")) and result.get("availability"):
-                            return PlanResponse(
+                            response = PlanResponse(
                                 request_id=request_id,
                                 provider="mission-context",
                                 spoken_response=f"{mission.provider.name} said they can come at {result['availability']}.",
                             )
+                            await memory.append_turn(conversation_id, "assistant", response.spoken_response)
+                            return response
                         if any(term in text for term in ("how much", "charge")) and result.get("visit_charge_inr") is not None:
-                            return PlanResponse(
+                            response = PlanResponse(
                                 request_id=request_id,
                                 provider="mission-context",
                                 spoken_response=f"The visit charge is ₹{result['visit_charge_inr']}.",
                             )
+                            await memory.append_turn(conversation_id, "assistant", response.spoken_response)
+                            return response
                     if getattr(mission, "result_summary", None):
-                        return PlanResponse(
+                        response = PlanResponse(
                             request_id=request_id,
                             provider="mission-context",
                             spoken_response=mission.result_summary,
                         )
+                            await memory.append_turn(conversation_id, "assistant", response.spoken_response)
+                            return response
 
         planner = build_planner(settings)
         logger.info(
@@ -122,7 +131,9 @@ async def create_plan(payload: PlanRequest, request: Request) -> PlanResponse:
             request.client.host if request.client else "unknown",
             payload.session_id,
         )
-        return await planner.plan(payload, request_id)
+        response = await planner.plan(payload, request_id)
+        await memory.append_turn(conversation_id, "assistant", response.spoken_response)
+        return response
     except ValueError as exc:
         logger.warning("Planning rejected request_id=%s: %s", request_id, exc)
         raise HTTPException(status_code=422, detail=str(exc)) from exc
