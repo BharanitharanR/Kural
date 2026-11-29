@@ -3,6 +3,7 @@ from __future__ import annotations
 import base64
 import json
 import logging
+import os
 import struct
 from dataclasses import dataclass
 from typing import Any
@@ -69,10 +70,10 @@ class ExotelVoiceAdapter:
             f"{self.config.public_base_url.rstrip('/')}/v1/missions/human-api/"
             f"telephony/stream?mission_id={mission_id}"
         )
-        url = (
-            f"https://api.in.exotel.com/v1/Accounts/"
-            f"{self.config.account_sid}/Calls/connect"
-        )
+        # Exotel accounts live on one cluster: api.exotel.com (Singapore) or api.in.exotel.com (Mumbai).
+        # The wrong one returns 401, so it is configurable.
+        host = os.getenv("EXOTEL_API_HOST", "api.in.exotel.com")
+        url = f"https://{host}/v1/Accounts/{self.config.account_sid}/Calls/connect"
         data = {
             "From": phone_number,
             "CallerId": self.config.exophone,
