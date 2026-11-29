@@ -177,7 +177,7 @@ function renderPipeline() {
       }
       const note = st.done.map((e) => notes[e]).find(Boolean) || (st.active || []).map((e) => notes[e]).find(Boolean);
       const isCallStep = (st.active || []).includes("mission:calling");
-      const live = isCallStep && callLines.length && cls !== ""
+      const live = isCallStep && col.key === "mom" && callLines.length && cls !== ""
         ? `<div class="callLines">${callLines.slice(-8).map((l) => `<div><b>${l.speaker === "kural" ? "Kural" : esc(callWith || "Them")}:</b> ${esc(l.text)}${l.en ? `<div class="gloss">${esc(l.en)}</div>` : ""}</div>`).join("")}</div>`
         : "";
       return `<div class="ecoStep ${cls}">
