@@ -317,7 +317,22 @@ async def human_api_telephony_stream(websocket: WebSocket) -> None:
     mission_id = websocket.query_params.get("mission_id")
 
     def resolve_mission(call_sid: str | None, params: dict) -> str | None:
-        return human_api_runtime.find_by_call_sid(call_sid) if call_sid else None
+        if call_sid:
+            return (
+                human_api_runtime.find_by_call_sid(call_sid)
+                or help_rescue_runtime.find_by_call_sid(call_sid)
+            )
+        return None
+
+    def resolve_prompt(resolved_mission_id: str) -> str:
+        try:
+            return help_rescue_runtime.get_voice_prompt(resolved_mission_id)
+        except ValueError:
+            return (
+                "You are Kural, an AI assistant calling on behalf of the user. "
+                "Start by greeting the person and explain that you are an AI assistant. "
+                "Reply in the language the other person is speaking. Keep responses short and conversational."
+            )
 
     try:
         adapter = build_exotel_adapter(
@@ -335,11 +350,14 @@ async def human_api_telephony_stream(websocket: WebSocket) -> None:
             websocket,
             mission_id,
             resolve_mission,
-            prompt_resolver=help_rescue_runtime.get_voice_prompt,
+            prompt_resolver=resolve_prompt,
             transcript_sink=help_rescue_runtime.attach_transcript,
         )
         if bridged:
-            human_api_runtime.get(bridged).status = "CALL_COMPLETED"
+            try:
+                human_api_runtime.get(bridged).status = "CALL_COMPLETED"
+            except ValueError:
+                pass
     except WebSocketDisconnect:
         pass
     except Exception:
