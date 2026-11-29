@@ -198,6 +198,9 @@ class ExotelVoiceAdapter:
             }
         }
 
+        if options.get("thinking_level"):
+            setup["setup"]["generationConfig"]["thinkingConfig"] = {"thinkingLevel": options["thinking_level"]}
+
         async with websockets.connect(
             gemini_url,
             additional_headers={"x-goog-api-key": self.gemini_api_key},

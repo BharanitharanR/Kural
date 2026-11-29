@@ -603,7 +603,9 @@ class HelpRescueRuntime:
         except ValueError:
             return {}
         if isinstance(mission, HelpMission):
-            opts: dict[str, Any] = {"model": os.getenv("GEMINI_BUSINESS_CALL_MODEL", "gemini-3.8-live-extended-thinking")}
+            opts: dict[str, Any] = {"model": os.getenv("GEMINI_BUSINESS_CALL_MODEL", "gemini-3.8-live-extended-thinking"),
+                                    # The extended-thinking Live model refuses a session without a thinking level.
+                                    "thinking_level": os.getenv("GEMINI_BUSINESS_CALL_THINKING", "high")}
             if os.getenv("KURAL_CALL_SEARCH", "1") != "0":
                 opts["tools"] = [{"googleSearch": {}}]
             return opts

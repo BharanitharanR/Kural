@@ -105,6 +105,7 @@ def test_business_calls_think_and_search_family_calls_do_not():
     person = rt.create_call_person("mother", "Amma", "+919800000009", "check on her", "en-IN", check_in=True)
     assert rt.call_options(help_m.mission_id)["model"] == "gemini-3.8-live-extended-thinking"
     assert rt.call_options(help_m.mission_id)["tools"] == [{"googleSearch": {}}]
+    assert rt.call_options(help_m.mission_id)["thinking_level"] == "high"   # the thinking model needs a level
     assert rt.call_options(person.mission_id) == {}
 
 
