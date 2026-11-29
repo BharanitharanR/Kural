@@ -16,6 +16,7 @@ import androidx.compose.ui.Modifier
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.kural.app.ui.CameraScreen
 import com.kural.app.ui.DebugScreen
+import com.kural.app.ui.ConversationScreen
 import com.kural.app.ui.KuralScreen
 import com.kural.app.ui.KuralTheme
 import com.kural.app.ui.SettingsScreen
@@ -33,6 +34,16 @@ class MainActivity : ComponentActivity() {
     companion object {
         /** Debug builds only; see docs/mint_live_token.sh. */
         const val EXTRA_LIVE_TOKEN = "live_token"
+    }
+
+    override fun onStart() {
+        super.onStart()
+        vm.onForeground()
+    }
+
+    override fun onStop() {
+        vm.onBackground()
+        super.onStop()
     }
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -62,13 +73,17 @@ class MainActivity : ComponentActivity() {
                         state.screen == Screen.SETTINGS ->
                             SettingsScreen(vm.prefs, vm::testBackend, onChanged = vm::refreshSettings, onBack = home)
                         state.screen == Screen.DEBUG -> DebugScreen(vm.trace, vm.prefs, home)
+                        state.screen == Screen.CONVERSATION ->
+                            ConversationScreen(state, onSubmit = vm::submit, onRunDemo = vm::runDemo, onBack = home)
                         else -> KuralScreen(
                             state = state,
-                            onSubmit = vm::submit,
                             onMic = vm::startListening,
+                            onMicPermissionGranted = vm::onForeground,
                             onConfirm = vm::answerConfirmation,
                             onOpen = vm::open,
-                            onRunDemo = vm::runDemo,
+                            onDismissMission = vm::dismissMission,
+                            onChooseOption = vm::chooseOption,
+                            onToggleMute = vm::toggleMute,
                         )
                     }
                 }

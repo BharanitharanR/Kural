@@ -53,7 +53,7 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 
-enum class Screen { HOME, SETUP, SETTINGS, DEBUG }
+enum class Screen { HOME, CONVERSATION, SETUP, SETTINGS, DEBUG }
 
 data class ChatMessage(val id: Long, val fromUser: Boolean, val text: String)
 
@@ -72,6 +72,13 @@ data class UiState(
     val live: LiveState = LiveState.OFF,
     /** False until at least one person is set up; the home screen then hints how to add one by voice. */
     val hasPeople: Boolean = false,
+    /** A backend mission (finding help, a call) the tablet is following. */
+    val mission: com.kural.app.missions.MissionView? = null,
+    /** Between conversations: the tablet listens for someone to call Kural by [wakeWord]. */
+    val wakeListening: Boolean = false,
+    val wakeWord: String = com.kural.app.live.WakeWord.DEFAULT,
+    /** Mic fully off until the user unmutes. */
+    val muted: Boolean = false,
 )
 
 class KuralViewModel(app: Application) : AndroidViewModel(app) {
@@ -103,7 +110,12 @@ class KuralViewModel(app: Application) : AndroidViewModel(app) {
     private val gate = ConfirmationGate { request ->
         val answer = CompletableDeferred<Boolean>().also { confirmation = it }
         _state.update { it.copy(pendingConfirmation = request) }
-        if (live.state != LiveState.OFF) live.onConfirmationRequested(request)
+        when {
+            live.state != LiveState.OFF -> live.onConfirmationRequested(request)
+            // Voice-only: open the mic and let Kural ask, instead of waiting for a tap. The tablet's own TTS is
+            // stopped first so it can't be heard as the user's answer.
+            prefs.voiceEngine == VoiceEngine.GEMINI_LIVE -> { speaker.stop(); stopWakeListening(); live.askConfirmationByVoice(request) }
+        }
         try {
             answer.await()
         } finally {
@@ -131,7 +143,26 @@ class KuralViewModel(app: Application) : AndroidViewModel(app) {
         relationshipNames = { contacts.namesForPlanner() },
         useServerMock = { prefs.plannerMode == PlannerMode.SERVER_MOCK },
         locale = { prefs.voiceLanguage },
+        sessionId = { prefs.sessionId },
     )
+
+    private val missions = com.kural.app.missions.MissionTracker(
+        scope = viewModelScope,
+        service = { api.missions },
+        onChange = { view ->
+            _state.update { it.copy(mission = view) }
+            if (view?.finished == true) latestHelp = "${view.title}: ${view.summary ?: view.status}"
+        },
+        speak = ::missionSays,
+    )
+
+    /** Outcome of the last finished mission, given to Gemini Live so voice follow-ups can be answered. */
+    private var latestHelp: String? = null
+
+    private fun onMissionStarted(status: com.kural.app.network.MissionStatus, title: String) {
+        trace.add(TraceStage.TOOL_RESULT, "mission ${status.missionId} started: ${status.status}")
+        missions.track(status, title)
+    }
 
     private val engine = KuralEngine(
         planner = ::activePlanner,
@@ -150,6 +181,27 @@ class KuralViewModel(app: Application) : AndroidViewModel(app) {
             com.kural.app.tools.RemoveContactTool(relationships),
             com.kural.app.tools.ListContactsTool(relationships),
             com.kural.app.tools.SetSettingTool(prefs) { refreshSettings() },
+            com.kural.app.tools.SetWakeWordTool(prefs) { refreshSettings() },
+            com.kural.app.tools.SetHomeAddressTool(prefs),
+            com.kural.app.tools.RequestHelpTool(
+                homeAddress = { prefs.homeAddress },
+                missions = { api.missions },
+                locale = { prefs.voiceLanguage },
+                onStarted = ::onMissionStarted,
+                sessionId = { prefs.sessionId },
+            ),
+            com.kural.app.tools.ChooseProviderTool(
+                awaitingChoice = { missions.awaitingChoice },
+                choose = { choice -> missions.choose(choice) },
+            ),
+            com.kural.app.tools.CallContactTool(
+                contacts = contacts,
+                demoMode = { prefs.demoMode },
+                missions = { api.missions },
+                locale = { prefs.voiceLanguage },
+                onStarted = ::onMissionStarted,
+                sessionId = { prefs.sessionId },
+            ),
         ),
         gate = gate,
         trace = trace,
@@ -162,6 +214,7 @@ class KuralViewModel(app: Application) : AndroidViewModel(app) {
             relationshipNames = contacts.namesForPlanner(),
             now = java.time.OffsetDateTime.now().withNano(0).toString(),
             locale = prefs.voiceLanguage,
+            sessionId = prefs.sessionId,
         )
     }
 
@@ -188,6 +241,7 @@ class KuralViewModel(app: Application) : AndroidViewModel(app) {
                 if (state == LiveState.OFF) session.lastPhoto = null
                 _state.update { it.copy(live = state, listening = state == LiveState.LISTENING) }
                 note?.let(::kuralSays)
+                if (state == LiveState.OFF) startWakeListening()
             }
         },
         trace = trace,
@@ -197,10 +251,13 @@ class KuralViewModel(app: Application) : AndroidViewModel(app) {
             LivePrompt.build(
                 contacts.namesForPlanner(),
                 java.time.OffsetDateTime.now().withNano(0).toString(),
+                latestHelp,
+                prefs.wakeWord,
             )
         },
         connector = AndroidLive.connector,
         audioFactory = AndroidLive::audio,
+        wakeWord = { prefs.wakeWord },
     )
 
     init {
@@ -245,6 +302,13 @@ class KuralViewModel(app: Application) : AndroidViewModel(app) {
             }
             return
         }
+        if (missions.awaitingChoice) {
+            // "Rendu", "Ramesh", "neengale" while the shortlist is on screen: the server understands these.
+            viewModelScope.launch {
+                if (!missions.choose(text)) kuralSays("ஒன்னு, ரெண்டு, மூணு, அல்லது \"நீங்களே\" சொல்லுங்க.")
+            }
+            return
+        }
         if (work?.isActive == true) {
             kuralSays("ஒரு நிமிஷம், முந்தைய வேலை முடியட்டும்.")
             return
@@ -275,9 +339,36 @@ class KuralViewModel(app: Application) : AndroidViewModel(app) {
 
     fun runDemo() = submit(DEMO_PHRASE)
 
+    /** The mute button: mic fully off (and stays off across restarts), or back on with a greeting. */
+    fun toggleMute() = setMuted(!prefs.muted)
+
+    private fun setMuted(muted: Boolean) {
+        prefs.muted = muted
+        _state.update { it.copy(muted = muted) }
+        if (muted) {
+            trace.add(TraceStage.TOOL_RESULT, "muted: mic off")
+            stopWakeListening()
+            live.stop("muted")
+            speaker.stop()
+        } else {
+            trace.add(TraceStage.TOOL_RESULT, "unmuted")
+            onForeground()
+        }
+    }
+
     fun startListening() {
+        if (prefs.muted) {
+            setMuted(false) // tapping the wave while muted unmutes
+            return
+        }
         if (prefs.voiceEngine == VoiceEngine.GEMINI_LIVE) {
-            live.toggle()
+            // Tap = talk now (no wake word needed), or end the conversation; listening for the name resumes after.
+            if (live.state == LiveState.OFF) {
+                stopWakeListening()
+                live.start()
+            } else {
+                live.stop("stopped by user")
+            }
             return
         }
         if (_state.value.listening) return
@@ -304,7 +395,19 @@ class KuralViewModel(app: Application) : AndroidViewModel(app) {
         open(Screen.HOME)
     }
 
-    fun refreshSettings() = _state.update {
+    fun refreshSettings() {
+        // Muted by voice ("Kural, mute"): let Kural finish its goodbye, then turn the mic off.
+        if (prefs.muted && !_state.value.muted) {
+            _state.update { it.copy(muted = true) }
+            viewModelScope.launch {
+                kotlinx.coroutines.delay(3_000)
+                if (prefs.muted) setMuted(true)
+            }
+        }
+        refreshSettingsState()
+    }
+
+    private fun refreshSettingsState() = _state.update {
         it.copy(
             demoMode = prefs.demoMode, showDebug = prefs.showDebugPanel, voiceAvailable = voiceAvailable(),
             hasPeople = relationships.all().isNotEmpty(),
@@ -312,6 +415,84 @@ class KuralViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     suspend fun testBackend(): Boolean = api.health()
+
+    /** Mission progress: Gemini says it during a voice session, the tablet's TTS otherwise. */
+    private fun missionSays(text: String, isChoice: Boolean) {
+        trace.add(TraceStage.TOOL_RESULT, "mission update: $text")
+        if (live.state != LiveState.OFF) {
+            addMessage(fromUser = false, text = text)
+            if (isChoice) {
+                live.tabletUpdate(text, "Read these options to the user slowly and ask which one to call, or whether Kural should choose. " +
+                    "When they answer, call choose_provider.")
+            } else {
+                live.tabletUpdate(text)
+            }
+        } else {
+            kuralSays(text)
+        }
+    }
+
+    fun dismissMission() = missions.dismiss()
+
+    // ---- Wake word: no touch needed -------------------------------------------------------------------------
+
+    private var foreground = false
+
+    private val wakeListener: com.kural.app.live.WakeListener = com.kural.app.live.WakeListener {
+        // Mic thread: someone started speaking. Open a muted session; Kural answers only if it hears its name.
+        viewModelScope.launch {
+            if (live.state == LiveState.OFF && _state.value.wakeListening) {
+                trace.add(TraceStage.USER_INPUT, "speech heard; checking for the wake word '${prefs.wakeWord}'")
+                live.start(wakeAudio = { wakeListener.takeOver() })
+                _state.update { it.copy(wakeListening = false) }
+            }
+        }
+    }
+
+    private fun micGranted() = androidx.core.content.ContextCompat.checkSelfPermission(
+        getApplication(), android.Manifest.permission.RECORD_AUDIO,
+    ) == android.content.pm.PackageManager.PERMISSION_GRANTED
+
+    private fun startWakeListening() {
+        val can = foreground && !prefs.muted && prefs.wakeWordEnabled && prefs.voiceEngine == VoiceEngine.GEMINI_LIVE &&
+            live.state == LiveState.OFF && micGranted()
+        if (!can) {
+            stopWakeListening()
+            return
+        }
+        wakeListener.stop() // fresh start, in case a failed session left it holding audio
+        runCatching { wakeListener.start() }.onFailure { trace.add(TraceStage.ERROR, "wake listener: ${it.message}") }
+        _state.update { it.copy(wakeListening = wakeListener.active, wakeWord = prefs.wakeWord) }
+    }
+
+    private fun stopWakeListening() {
+        wakeListener.stop()
+        _state.update { it.copy(wakeListening = false) }
+    }
+
+    /** App opened or came back: Kural connects and says it is awake and ready. */
+    fun onForeground() {
+        foreground = true
+        _state.update { it.copy(wakeWord = prefs.wakeWord, muted = prefs.muted) }
+        if (prefs.muted || prefs.voiceEngine != VoiceEngine.GEMINI_LIVE || !micGranted() || live.state != LiveState.OFF) return
+        stopWakeListening()
+        live.start(greeting = "Kural was just opened. Say in one short, warm sentence in Tamil that you are awake " +
+            "and ready, and that they can call you any time by saying '${prefs.wakeWord}'. Do not call any tool.")
+    }
+
+    /** App hidden: never keep the mic open in the background. */
+    fun onBackground() {
+        foreground = false
+        stopWakeListening()
+        live.stop("app in background")
+    }
+
+    /** A tap on a shortlist button ("1", "2", "3") or on "you choose" ("auto"). */
+    fun chooseOption(choice: String) {
+        viewModelScope.launch {
+            if (!missions.choose(choice)) kuralSays("அனுப்ப முடியல. மறுபடி அழுத்துங்க.")
+        }
+    }
 
     private fun kuralSays(text: String) {
         addMessage(fromUser = false, text = text)
@@ -324,6 +505,7 @@ class KuralViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     override fun onCleared() {
+        wakeListener.stop()
         live.stop("app closed")
         speaker.shutdown()
         super.onCleared()

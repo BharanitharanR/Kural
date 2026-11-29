@@ -88,6 +88,10 @@ class ExotelVoiceAdapter:
                 data=data,
                 auth=(self.config.api_key, self.config.api_token),
             )
+            if response.is_error:
+                import re as _re
+                detail = _re.sub(r"\d{6,}", lambda m: "…" + m.group()[-2:], response.text[:400])
+                logger.error("Exotel refused the call: HTTP %s %s", response.status_code, detail)
             response.raise_for_status()
             payload = response.json()
 
@@ -106,6 +110,10 @@ class ExotelVoiceAdapter:
                 url,
                 auth=(self.config.api_key, self.config.api_token),
             )
+            if response.is_error:
+                import re as _re
+                detail = _re.sub(r"\d{6,}", lambda m: "…" + m.group()[-2:], response.text[:400])
+                logger.error("Exotel refused the call: HTTP %s %s", response.status_code, detail)
             response.raise_for_status()
             payload = response.json()
         call = payload.get("Call", payload.get("call", {}))
@@ -172,7 +180,8 @@ class ExotelVoiceAdapter:
                             prompt_resolver(mission_id) if prompt_resolver else (
                                 "You are Kural, an AI assistant calling on behalf of the user. "
                                 "Start by greeting the person and explain that you are an AI assistant. "
-                                "LANGUAGE: reply in the language the other person is speaking. "
+                                "LANGUAGE: reply in the language the other person is speaking (Indian languages or English; "
+                                "never another foreign language because a noisy reply sounded like one). "
                                 "Keep responses short and conversational. Never claim that a booking or payment "
                                 "has happened unless the backend explicitly confirms it."
                             )
@@ -237,6 +246,10 @@ class ExotelVoiceAdapter:
                         break
 
             out_buffer = bytearray()
+            import asyncio
+            # Gemini makes audio faster than real time. If it all went to Exotel at once, Exotel would keep playing
+            # a whole sentence after the caller interrupts. AudioPacer keeps at most ~0.3 s queued at Exotel.
+            pacer = AudioPacer(lambda chunk: send_audio(chunk))
 
             async def send_audio(pcm8: bytes) -> None:
                 message = {"event": "media", "media": {"payload": base64.b64encode(pcm8).decode("ascii")}}
@@ -259,6 +272,15 @@ class ExotelVoiceAdapter:
                                 transcript_sink(mission_id, speaker, "", text)
                     if content.get("interrupted") or content.get("turnComplete"):
                         logger.info("gemini %s; stats %s", "interrupted" if content.get("interrupted") else "turnComplete", stats)
+                    if content.get("interrupted"):
+                        # The caller started talking: drop what Kural hasn't said yet, here and at Exotel.
+                        out_buffer.clear()
+                        dropped = pacer.clear()
+                        clear = {"event": "clear"}
+                        if stream_sid:
+                            clear["stream_sid"] = stream_sid
+                        await websocket.send_text(json.dumps(clear))
+                        logger.info("barge-in: dropped %d queued chunks, sent clear to Exotel", dropped)
                     model_turn = message.get("serverContent", {}).get("modelTurn", {})
                     for part in model_turn.get("parts", []):
                         inline_data = part.get("inlineData")
@@ -273,16 +295,62 @@ class ExotelVoiceAdapter:
                         while len(out_buffer) >= 3200:
                             chunk = bytes(out_buffer[:3200])
                             del out_buffer[:3200]
-                            await send_audio(chunk)
+                            pacer.put(chunk)
                     if message.get("serverContent", {}).get("turnComplete") and out_buffer:
                         tail = bytes(out_buffer)
                         del out_buffer[:]
                         tail += b"\x00" * ((320 - len(tail) % 320) % 320)
-                        await send_audio(tail)
+                        pacer.put(tail)
 
-            import asyncio
-            await asyncio.gather(exotel_to_gemini(), gemini_to_exotel())
+            pacer_task = asyncio.create_task(pacer.run())
+            try:
+                await asyncio.gather(exotel_to_gemini(), gemini_to_exotel())
+            finally:
+                pacer_task.cancel()
         return mission_id
+
+
+class AudioPacer:
+    """Sends 8 kHz PCM16 chunks at about playback speed, at most `lead_s` ahead, so an interruption
+    only has to throw away a fraction of a second of speech."""
+
+    BYTES_PER_SECOND = 16000  # 8 kHz * 2 bytes
+
+    def __init__(self, send, lead_s: float = 0.3, clock=None, sleep=None) -> None:
+        import asyncio
+        import time
+        self._send = send
+        self._lead = lead_s
+        self._clock = clock or time.monotonic
+        self._sleep = sleep or asyncio.sleep
+        self._queue: "asyncio.Queue[bytes]" = asyncio.Queue()
+        self._start = 0.0
+        self._sent_s = 0.0
+
+    def put(self, chunk: bytes) -> None:
+        self._queue.put_nowait(chunk)
+
+    def clear(self) -> int:
+        dropped = 0
+        while not self._queue.empty():
+            self._queue.get_nowait()
+            dropped += 1
+        self._sent_s = 0.0  # Exotel is told to clear too, so nothing is playing now
+        self._start = self._clock()
+        return dropped
+
+    async def run(self) -> None:
+        while True:
+            chunk = await self._queue.get()
+            now = self._clock()
+            played = now - self._start
+            if played >= self._sent_s:  # everything sent so far has played: start a fresh timeline
+                self._start, self._sent_s, played = now, 0.0, 0.0
+            ahead = self._sent_s - played
+            if ahead > self._lead:
+                await self._sleep(ahead - self._lead)
+            await self._send(chunk)
+            self._sent_s += len(chunk) / self.BYTES_PER_SECOND
 
 
 def build_exotel_adapter(

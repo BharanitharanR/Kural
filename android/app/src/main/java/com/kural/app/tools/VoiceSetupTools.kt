@@ -108,6 +108,8 @@ class SetSettingTool(private val prefs: PreferencesStore, private val onChanged:
     override fun confirmationFor(arguments: Map<String, String>): ConfirmationRequest {
         val on = parseOnOff(arguments["value"].orEmpty())
         val label = when (arguments["setting"]?.lowercase()) {
+            "wake_word" -> "பெயர் சொல்லி கூப்பிடறது (${prefs.wakeWord})"
+            "mute" -> "Mic-ஐ mute"
             "demo_mode" -> "Demo mode"
             "speak_replies" -> "பதிலை சத்தமா சொல்றது"
             else -> arguments["setting"].orEmpty()
@@ -121,10 +123,13 @@ class SetSettingTool(private val prefs: PreferencesStore, private val onChanged:
         if (setting !in ToolSpecs.VOICE_SETTINGS) return ToolResult.Error("இதை voice-ல மாத்த முடியாது.")
         if (!arguments.isConfirmed()) return ToolResult.RequiresConfirmation(confirmationFor(arguments).message)
         when (setting) {
+            "wake_word" -> prefs.wakeWordEnabled = on
+            "mute" -> prefs.muted = on
             "demo_mode" -> prefs.demoMode = on
             "speak_replies" -> prefs.speakReplies = on
         }
         onChanged()
+        if (setting == "mute" && on) return ToolResult.Success("சரி, mute பண்றேன். மறுபடி பேச திரையில mic பொத்தானை அழுத்துங்க.")
         return ToolResult.Success("சரி, ${if (on) "ஆன்" else "ஆஃப்"} பண்ணிட்டேன்.")
     }
 
@@ -134,5 +139,37 @@ class SetSettingTool(private val prefs: PreferencesStore, private val onChanged:
             "off", "false", "no", "disable", "disabled", "ஆஃப்", "aaf", "stop" -> false
             else -> null
         }
+    }
+}
+
+/** "இனிமே ‘அம்மா’ன்னு கூப்பிட்டா கேளு" → Kural answers to that name from now on, after the user confirms. */
+class SetWakeWordTool(private val prefs: PreferencesStore, private val onChanged: () -> Unit) : PhoneTool {
+    override val name = ToolSpecs.SET_WAKE_WORD
+
+    private fun clean(arguments: Map<String, String>) =
+        arguments["word"].orEmpty().trim().trim('\'', '"', '‘', '’', '“', '”', '.', ',')
+
+    override fun precheck(arguments: Map<String, String>): String? {
+        val word = clean(arguments)
+        return when {
+            word.length < 2 -> "பெயர் சரியா கேட்கல. மறுபடி சொல்லுங்க."
+            word.length > 24 || word.split(' ').size > 3 -> "சின்ன பெயரா சொல்லுங்க, ஒன்னு ரெண்டு வார்த்தை."
+            else -> null
+        }
+    }
+
+    override fun confirmationFor(arguments: Map<String, String>) = ConfirmationRequest(
+        tool = name,
+        message = "இனிமே ‘${clean(arguments)}’ன்னு கூப்பிட்டா கேட்பேன். சரியா?",
+        confirmLabel = "சரி",
+    )
+
+    override suspend fun execute(arguments: Map<String, String>): ToolResult {
+        precheck(arguments)?.let { return ToolResult.Error(it) }
+        if (!arguments.isConfirmed()) return ToolResult.RequiresConfirmation(confirmationFor(arguments).message)
+        prefs.wakeWord = clean(arguments)
+        prefs.wakeWordEnabled = true
+        onChanged()
+        return ToolResult.Success("சரி. இனிமே ‘${prefs.wakeWord}’ன்னு கூப்பிடுங்க.")
     }
 }

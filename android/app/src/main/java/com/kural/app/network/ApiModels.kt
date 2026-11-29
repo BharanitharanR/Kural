@@ -19,9 +19,12 @@ data class PlanRequest(
     val language: String? = null,
     val locale: String = "ta-IN",
     val provider: String? = null,
+    /** Stable per-install id: lets the backend link "when are they coming?" to this tablet's last mission. */
+    val sessionId: String? = null,
 ) {
     fun toJson(): String = JSONObject().apply {
         put("text", text)
+        sessionId?.let { put("session_id", it) }
         language?.let { put("language", it) }
         put("relationships", JSONObject(relationshipNames))
         put("locale", locale)

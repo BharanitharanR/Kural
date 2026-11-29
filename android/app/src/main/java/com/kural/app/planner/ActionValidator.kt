@@ -10,7 +10,9 @@ object ConfirmationPolicy {
     val SENSITIVE_TOOLS = setOf(
         "send_photo", "share_text", "send_message", "call_contact",
         // Changing who "my son" is, or turning demo mode off, changes where future photos go.
-        "save_contact", "remove_contact", "set_setting",
+        "save_contact", "remove_contact", "set_setting", "set_wake_word",
+        // These reach strangers: the backend phones and messages people on the user's behalf.
+        "set_home_address", "request_help",
     )
 
     fun requiresConfirmation(tool: String, plannerSaid: Boolean): Boolean =

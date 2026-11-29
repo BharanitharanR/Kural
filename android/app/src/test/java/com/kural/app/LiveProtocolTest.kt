@@ -18,7 +18,8 @@ class LiveProtocolTest {
         val decls = setup.getJSONArray("tools").getJSONObject(0).getJSONArray("functionDeclarations")
         val names = (0 until decls.length()).map { decls.getJSONObject(it).getString("name") }.toSet()
         assertEquals(setOf("capture_photo", "send_photo", "create_reminder", "open_app", "navigate", "share_text",
-            "save_contact", "remove_contact", "list_contacts", "set_setting"), names)
+            "save_contact", "remove_contact", "list_contacts", "set_setting",
+            "set_home_address", "request_help", "call_contact", "choose_provider", "set_wake_word"), names)
         val save = (0 until decls.length()).map { decls.getJSONObject(it) }.first { it.getString("name") == "save_contact" }
         assertTrue(save.getJSONObject("parameters").getJSONObject("properties").has("phone"))
         assertEquals(listOf("name", "relationship"),

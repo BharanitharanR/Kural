@@ -34,9 +34,13 @@ class MicStreamer(private val onChunk: (ByteArray, Int) -> Unit) {
             try {
                 while (running) {
                     val read = record.read(buffer, 0, buffer.size)
-                    if (read > 0) onChunk(buffer, read)
+                    if (read > 0) {
+                        VoiceLevels.user = VoiceLevels.fromRms(BargeInGate.rms(buffer.copyOf(read)))
+                        onChunk(buffer, read)
+                    }
                 }
             } finally {
+                VoiceLevels.user = 0f
                 record.stop()
                 record.release()
             }
@@ -76,8 +80,19 @@ class LivePlayer {
     private val writer = Thread({
         track.play()
         while (running) {
-            val chunk = queue.poll(200, TimeUnit.MILLISECONDS) ?: continue
-            track.write(chunk, 0, chunk.size)
+            val chunk = queue.poll(100, TimeUnit.MILLISECONDS)
+            if (chunk == null) {
+                VoiceLevels.kural = 0f
+                continue
+            }
+            // Chunks are written in ~20 ms slices so the waveform follows the voice as it plays, not in bursts.
+            var offset = 0
+            while (offset < chunk.size) {
+                val n = minOf(SLICE, chunk.size - offset)
+                VoiceLevels.kural = VoiceLevels.fromRms(BargeInGate.rms(chunk.copyOfRange(offset, offset + n)))
+                track.write(chunk, offset, n)
+                offset += n
+            }
             synchronized(this) { framesWritten += chunk.size / 2 }
             lastAudioAt = System.currentTimeMillis()
         }
@@ -95,6 +110,7 @@ class LivePlayer {
     /** Barge-in or interruption: drop whatever has not been played. */
     fun clear() {
         queue.clear()
+        VoiceLevels.kural = 0f
         track.pause()
         track.flush()
         synchronized(this) { framesWritten = 0 }
@@ -107,5 +123,8 @@ class LivePlayer {
         track.release()
     }
 
-    private companion object { const val RATE = 24_000 }
+    private companion object {
+        const val RATE = 24_000
+        const val SLICE = 960 // 20 ms of 24 kHz PCM16
+    }
 }

@@ -13,6 +13,7 @@ class RemotePlanner(
     private val useServerMock: () -> Boolean,
     private val locale: () -> String = { "ta-IN" },
     private val now: () -> OffsetDateTime = { OffsetDateTime.now() },
+    private val sessionId: () -> String? = { null },
 ) : Planner {
 
     override suspend fun plan(text: String): PlannerOutcome {
@@ -23,6 +24,7 @@ class RemotePlanner(
             now = now().withNano(0).format(DateTimeFormatter.ISO_OFFSET_DATE_TIME),
             locale = locale(),
             provider = if (mock) "mock" else null,
+            sessionId = sessionId(),
         )
         val call = api.plan(request)
         return PlannerOutcome(

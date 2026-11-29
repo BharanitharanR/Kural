@@ -22,6 +22,10 @@ import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.produceState
@@ -37,9 +41,13 @@ import com.kural.app.tools.ConfirmationRequest
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 
-/** SEND / CANCEL for sensitive actions. The user can also just say "அனுப்பு" or "வேண்டாம்". */
+/**
+ * A yes/no question for a sensitive action. Voice first: Kural asks aloud and the user answers "சரி" / "வேண்டாம்".
+ * The buttons are hidden behind "Tap instead" for when speaking isn't possible.
+ */
 @Composable
 fun ConfirmationCard(request: ConfirmationRequest, onAnswer: (Boolean) -> Unit) {
+    var showButtons by remember(request) { mutableStateOf(false) }
     Card(
         colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
         border = BorderStroke(3.dp, MaterialTheme.colorScheme.primary),
@@ -51,22 +59,22 @@ fun ConfirmationCard(request: ConfirmationRequest, onAnswer: (Boolean) -> Unit) 
                 PhotoThumbnail(uri)
                 androidx.compose.foundation.layout.Spacer(Modifier.width(24.dp))
             }
-            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(16.dp)) {
+            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(12.dp)) {
                 Text(request.message, style = MaterialTheme.typography.headlineSmall)
-                request.recipientName?.let {
-                    Text("To: $it", style = MaterialTheme.typography.bodyMedium,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant)
-                }
-                Row(horizontalArrangement = Arrangement.spacedBy(20.dp)) {
+                Text("🎤  சொல்லுங்க: “சரி” அல்லது “வேண்டாம்”", style = MaterialTheme.typography.titleMedium,
+                    color = MaterialTheme.colorScheme.primary)
+                if (!showButtons) {
+                    TextButton(onClick = { showButtons = true }) { Text("Tap instead", style = MaterialTheme.typography.bodyMedium) }
+                } else Row(horizontalArrangement = Arrangement.spacedBy(20.dp)) {
                     Button(
                         onClick = { onAnswer(true) },
                         colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.secondary),
-                        modifier = Modifier.height(80.dp).weight(1f),
+                        modifier = Modifier.height(72.dp).weight(1f),
                     ) { Text(request.confirmLabel, style = MaterialTheme.typography.labelLarge) }
                     OutlinedButton(
                         onClick = { onAnswer(false) },
                         border = BorderStroke(2.dp, MaterialTheme.colorScheme.onSurfaceVariant),
-                        modifier = Modifier.height(80.dp).weight(1f),
+                        modifier = Modifier.height(72.dp).weight(1f),
                     ) { Text("Cancel", style = MaterialTheme.typography.labelLarge) }
                 }
             }

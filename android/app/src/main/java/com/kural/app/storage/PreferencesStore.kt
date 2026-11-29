@@ -85,7 +85,36 @@ class PreferencesStore(private val kv: KeyValueStore) {
         get() = kv.getString(KEY_LIVE_TOKEN)
         set(value) = kv.putString(KEY_LIVE_TOKEN, value?.trim()?.takeIf { it.isNotEmpty() })
 
+    /** Where help should come to. Stays on the tablet; sent to the backend only with a confirmed request_help. */
+    var homeAddress: String?
+        get() = kv.getString(KEY_HOME_ADDRESS)?.takeIf { it.isNotBlank() }
+        set(value) = kv.putString(KEY_HOME_ADDRESS, value?.trim()?.takeIf { it.isNotEmpty() })
+
+    /** Random id made on first use; identifies this tablet's conversation to the backend. Not personal data. */
+    val sessionId: String
+        get() = kv.getString(KEY_SESSION_ID) ?: java.util.UUID.randomUUID().toString().also { kv.putString(KEY_SESSION_ID, it) }
+
+    /** What the user calls Kural by. Changed by voice ("இனிமே ‘அம்மா’ன்னு கூப்பிட்டா கேளு"). */
+    var wakeWord: String
+        get() = kv.getString(KEY_WAKE_WORD)?.takeIf { it.isNotBlank() } ?: com.kural.app.live.WakeWord.DEFAULT
+        set(value) = kv.putString(KEY_WAKE_WORD, value.trim().takeIf { it.isNotEmpty() })
+
+    /** Listen for the wake word between conversations (on by default). Off: tap the wave to talk. */
+    var wakeWordEnabled: Boolean
+        get() = kv.getString(KEY_WAKE_ON) != "false"
+        set(value) = kv.putString(KEY_WAKE_ON, value.toString())
+
+    /** Mic fully off (no conversation, no listening for the name) until the user unmutes with a tap. */
+    var muted: Boolean
+        get() = kv.getString(KEY_MUTED) == "true"
+        set(value) = kv.putString(KEY_MUTED, value.toString())
+
     private companion object {
+        const val KEY_MUTED = "muted"
+        const val KEY_WAKE_WORD = "wake_word"
+        const val KEY_WAKE_ON = "wake_word_enabled"
+        const val KEY_SESSION_ID = "session_id"
+        const val KEY_HOME_ADDRESS = "home_address"
         const val KEY_VOICE_ENGINE = "voice_engine"
         const val KEY_LIVE_MODEL = "live_model"
         const val KEY_LIVE_TOKEN = "live_dev_token"

@@ -1,3 +1,4 @@
+import asyncio
 import logging
 from fastapi import FastAPI, HTTPException, Request, WebSocket, WebSocketDisconnect
 from fastapi.middleware.cors import CORSMiddleware
@@ -27,6 +28,7 @@ from .schemas import (
     HumanAPIMissionResponse,
     LiveTokenResponse,
     HelpMissionRequest,
+    HelpChoiceRequest,
     HelpMissionResponse,
     HelpMissionDetailResponse,
     CallPersonRequest,
@@ -167,6 +169,7 @@ def _help_response(mission) -> HelpMissionResponse:
         steps=mission.steps,
         result_summary=mission.result_summary,
         spoken_update=mission.spoken_update,
+        options=getattr(mission, "options", []),
     )
 
 
@@ -275,6 +278,19 @@ async def get_help_rescue_mission(mission_id: str) -> HelpMissionResponse:
         return _help_response(help_rescue_runtime.get(mission_id))
     except ValueError as exc:
         raise HTTPException(status_code=404, detail=str(exc)) from exc
+
+
+@app.post(
+    f"{settings.api_prefix}/missions/{{mission_id}}/choice",
+    response_model=HelpMissionResponse,
+)
+async def choose_help_provider(mission_id: str, payload: HelpChoiceRequest) -> HelpMissionResponse:
+    try:
+        mission = help_rescue_runtime.choose(mission_id, payload.choice)
+    except ValueError as exc:
+        raise HTTPException(status_code=409, detail=str(exc)) from exc
+    await asyncio.sleep(0)  # let the mission task move past "choosing" so the reply shows the pick
+    return _help_response(mission)
 
 
 @app.get(

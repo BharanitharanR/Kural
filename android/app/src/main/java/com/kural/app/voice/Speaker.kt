@@ -21,5 +21,7 @@ class Speaker(context: Context) {
         tts.speak(text, TextToSpeech.QUEUE_FLUSH, null, "kural")
     }
 
+    fun stop() { if (ready) tts.stop() }
+
     fun shutdown() = tts.shutdown()
 }

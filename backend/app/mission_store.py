@@ -54,7 +54,7 @@ class MissionStore:
                      snapshot_json=excluded.snapshot_json,
                      updated_at=excluded.updated_at""",
                 (mission_id, mission_type, session_id, status,
-                 json.dumps(snapshot, ensure_ascii=False)),
+                 json.dumps(snapshot, ensure_ascii=False), now),
             )
             db.commit()
 

@@ -53,6 +53,9 @@ interface AudioIo {
  * "waiting_for_user_confirmation" so Gemini can ask aloud, while the phone waits for the user's own button press or
  * transcribed "அனுப்பு" / "வேண்டாம்". The final outcome is then reported to Gemini as a tablet update.
  */
+/** How long a wake-mode session waits for the wake word before closing silently. */
+const val WAKE_WINDOW_MS = 12_000L
+
 class LiveVoiceController(
     private val scope: CoroutineScope,
     private val host: LiveHost,
@@ -63,6 +66,8 @@ class LiveVoiceController(
     private val connector: LiveConnector,
     private val audioFactory: () -> AudioIo,
     private val idleTimeoutMs: Long = 90_000,
+    /** The word the user calls Kural by ("Kural" unless changed by voice). */
+    private val wakeWord: () -> String = { WakeWord.DEFAULT },
 ) {
     var state = LiveState.OFF
         private set
@@ -72,14 +77,39 @@ class LiveVoiceController(
     private val userText = StringBuilder()
     private val kuralText = StringBuilder()
     private var pendingCalls: List<LiveFunctionCall>? = null
-    private var confirmationOpen = false
+    /** Read on the mic thread too. */
+    @Volatile private var confirmationOpen = false
+    /** The user said something while a confirmation was open that wasn't a clear yes or no. */
+    private var heardDuringConfirmation = false
+    /** A question to ask as soon as a session opened just for a confirmation is ready. */
+    private var askOnConnect: String? = null
     private var lastActivity = 0L
     private var idleJob: Job? = null
+    private val bargeIn = BargeInGate()
+
+    /**
+     * Wake mode: this session was opened because someone started speaking. Kural stays silent (its audio is held,
+     * tools are refused) until the user's transcript contains the wake word; if it never does, the session closes
+     * quietly and nobody hears anything.
+     */
+    var awaitingWakeWord = false
+        private set
+    private var wakeAudio: (() -> List<ByteArray>)? = null
+    private val heldAudio = mutableListOf<ByteArray>()
+    private var greetingOnConnect: String? = null
 
     fun toggle() = if (state == LiveState.OFF) start() else stop("stopped by user")
 
-    fun start() {
+    /**
+     * [wakeAudio]: open in wake mode and send this audio (heard just before and while connecting) first.
+     * [greeting]: something for Kural to say as soon as it is connected (e.g. "awake and ready").
+     */
+    fun start(wakeAudio: (() -> List<ByteArray>)? = null, greeting: String? = null) {
         if (state != LiveState.OFF) return
+        this.wakeAudio = wakeAudio
+        awaitingWakeWord = wakeAudio != null
+        heldAudio.clear()
+        greetingOnConnect = greeting
         setState(LiveState.CONNECTING)
         scope.launch {
             val token = try {
@@ -112,12 +142,32 @@ class LiveVoiceController(
         flushTranscripts()
         pendingCalls = null
         confirmationOpen = false
+        awaitingWakeWord = false
+        wakeAudio = null
+        heldAudio.clear()
+        greetingOnConnect = null
         setState(LiveState.OFF)
+    }
+
+    /**
+     * A confirmation came up while no voice session is open (it timed out, or the request was typed).
+     * Open one and have Kural ask the question aloud, so the user can answer by voice.
+     */
+    fun askConfirmationByVoice(request: ConfirmationRequest) {
+        confirmationOpen = true
+        heardDuringConfirmation = false
+        if (state == LiveState.OFF) {
+            askOnConnect = request.message
+            start()
+        } else {
+            onConfirmationRequested(request)
+        }
     }
 
     /** Called by the app's confirmation gate when a Live-triggered sensitive tool needs a yes. */
     fun onConfirmationRequested(request: ConfirmationRequest) {
         confirmationOpen = true
+        heardDuringConfirmation = false
         val calls = pendingCalls ?: return
         pendingCalls = null
         val response = JSONObject()
@@ -127,8 +177,17 @@ class LiveVoiceController(
         send(LiveProtocol.toolResponse(calls.map { Triple(it.id, it.name, response) }))
     }
 
+    /** News from outside the conversation (e.g. a backend mission's progress) for Gemini to tell the user. */
+    fun tabletUpdate(text: String, instruction: String = "Tell the user this in one short sentence.") {
+        if (state == LiveState.OFF || connection == null) return
+        touch()
+        send(LiveProtocol.textMessage("[Kural tablet update, not the user] $text. $instruction"))
+    }
+
     fun onConfirmationClosed() {
         confirmationOpen = false
+        heardDuringConfirmation = false
+        askOnConnect = null
     }
 
     private fun onEventsFromSocket(events: List<LiveEvent>) {
@@ -138,24 +197,82 @@ class LiveVoiceController(
     internal suspend fun handle(event: LiveEvent) {
         when (event) {
             LiveEvent.SetupComplete -> {
+                // In wake mode the tablet's own listener still holds the mic: take its audio first, then open ours.
+                val earlier = wakeAudio?.invoke().orEmpty()
+                wakeAudio = null
                 val io = audioFactory().also { audio = it }
                 io.startMic { chunk, length ->
-                    // Half-duplex: while Kural is talking the mic stays quiet, so it never hears itself.
-                    if (!io.isSpeaking()) connection?.send(LiveProtocol.audioMessage(chunk, length))
+                    val speaking = io.isSpeaking()
+                    // While Kural is asking for a yes/no, its own words ("…call பண்ணட்டுமா?") must never be heard as the
+                    // user's answer, so the mic is fully closed until it finishes asking.
+                    if (confirmationOpen && speaking) return@startMic
+                    // Otherwise, while Kural talks, only clearly louder sound (the user interrupting) gets through; see BargeInGate.
+                    bargeIn.accept(chunk.copyOf(length), speaking).forEach {
+                        connection?.send(LiveProtocol.audioMessage(it, it.size))
+                    }
+                }
+                earlier.forEach { connection?.send(LiveProtocol.audioMessage(it, it.size)) }
+                if (awaitingWakeWord) scope.launch {
+                    // Nobody said the wake word within a few seconds (a TV, a phone call in the room…): go quiet.
+                    delay(WAKE_WINDOW_MS)
+                    if (awaitingWakeWord && state != LiveState.OFF) {
+                        userText.clear(); kuralText.clear(); heldAudio.clear()
+                        stop("no wake word")
+                    }
                 }
                 touch()
                 setState(LiveState.LISTENING)
                 KuralLog.event("live_listening")
+                greetingOnConnect?.let { greeting ->
+                    greetingOnConnect = null
+                    send(LiveProtocol.textMessage("[Kural tablet update, not the user] $greeting"))
+                }
+                askOnConnect?.let { question ->
+                    askOnConnect = null
+                    send(LiveProtocol.textMessage("[Kural tablet update, not the user] The tablet is waiting for the user's " +
+                        "yes or no to: \"$question\". Ask them this now, in one short sentence. Do not call any tool."))
+                }
             }
-            is LiveEvent.Audio -> audio?.play(event.pcm24k)
+            is LiveEvent.Audio -> if (awaitingWakeWord) heldAudio += event.pcm24k else audio?.play(event.pcm24k)
             is LiveEvent.UserTranscript -> {
                 touch()
                 userText.append(event.text)
-                if (confirmationOpen && host.answerPendingConfirmation(userText.toString())) userText.clear()
+                if (awaitingWakeWord && WakeWord.matches(userText.toString(), wakeWord())) {
+                    // Called by name: let Kural answer, including the reply it already started.
+                    awaitingWakeWord = false
+                    trace.add(TraceStage.USER_INPUT, "wake word heard: \"${userText.toString().trim()}\"")
+                    heldAudio.forEach { audio?.play(it) }
+                    heldAudio.clear()
+                }
+                if (confirmationOpen) {
+                    if (host.answerPendingConfirmation(userText.toString())) userText.clear()
+                    else if (userText.isNotBlank()) heardDuringConfirmation = true
+                }
             }
             is LiveEvent.ModelTranscript -> kuralText.append(event.text)
             LiveEvent.Interrupted -> audio?.clearPlayback()
-            LiveEvent.TurnComplete -> flushTranscripts()
+            LiveEvent.TurnComplete -> {
+                if (awaitingWakeWord) {
+                    // Someone spoke, but not to Kural: close without a sound.
+                    trace.add(TraceStage.TOOL_RESULT, "no wake word in: \"${userText.toString().trim()}\"; staying quiet")
+                    heldAudio.clear()
+                    userText.clear()
+                    kuralText.clear()
+                    stop("no wake word")
+                    return
+                }
+                if (confirmationOpen && heardDuringConfirmation) {
+                    // The user answered, but not with a clear yes or no: nothing happened, so ask again instead of
+                    // leaving them waiting.
+                    heardDuringConfirmation = false
+                    trace.add(TraceStage.CONFIRMATION, "answer unclear: \"${userText.toString().trim()}\"; asking again")
+                    send(LiveProtocol.textMessage("[Kural tablet update, not the user] The user's reply was not a clear yes " +
+                        "or no, so nothing was done yet. Ask again in one short sentence: they can say 'சரி' to go ahead or " +
+                        "'வேண்டாம்' to cancel. Do not call any tool."))
+                }
+                flushTranscripts()
+                bargeIn.takePeak().takeIf { it > 0 }?.let { trace.add(TraceStage.TOOL_RESULT, "mic level while Kural spoke: peak $it (interrupt above ${BargeInGate.DEFAULT_THRESHOLD.toInt()})") }
+            }
             is LiveEvent.ToolCall -> onToolCall(event)
             is LiveEvent.ToolCallCancelled -> trace.add(TraceStage.TOOL_RESULT, "Gemini cancelled ${event.ids}; the phone ignores cancellations of steps already confirmed")
             LiveEvent.GoAway -> stop("server going away")
@@ -163,6 +280,13 @@ class LiveVoiceController(
     }
 
     private suspend fun onToolCall(event: LiveEvent.ToolCall) {
+        if (awaitingWakeWord) {
+            // Not addressed to Kural: refuse without running anything or recording what was said.
+            send(LiveProtocol.toolResponse(event.calls.map {
+                Triple(it.id, it.name, JSONObject().put("error", "ignored: the user has not called Kural by name; say nothing"))
+            }))
+            return
+        }
         touch()
         flushUser()
         trace.add(TraceStage.LLM_RESPONSE, event.raw.take(2000))

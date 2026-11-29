@@ -45,7 +45,12 @@ object LiveProtocol {
         ToolSpecs.SAVE_CONTACT to "Add or update a person in the user's family list by voice. Read the name and number back first; the phone also asks the user to confirm.",
         ToolSpecs.REMOVE_CONTACT to "Remove a person from the user's family list. The phone asks the user to confirm.",
         ToolSpecs.LIST_CONTACTS to "Read back who is in the user's family list (numbers are masked).",
-        ToolSpecs.SET_SETTING to "Turn a Kural setting on or off: demo_mode, or speak_replies (read answers aloud).",
+        ToolSpecs.SET_SETTING to "Turn a voice setting on or off: speak_replies (reading answers aloud), wake_word (listening for the user to call Kural by name between conversations), or mute (turn the microphone fully off; only a tap on the screen turns it back on). Nothing else can be changed by voice.",
+        ToolSpecs.SET_WAKE_WORD to "Change the name the user calls Kural by to wake it (default Kural). Read the new name back first; the phone also asks the user to confirm.",
+        ToolSpecs.SET_HOME_ADDRESS to "Save the user's home address, where help should come. Read it back first; the phone also asks the user to confirm.",
+        ToolSpecs.REQUEST_HELP to "Get a tradesperson to the user's home: Kural's server finds the nearest ones, phones them one by one, messages them on WhatsApp if nobody answers, and reports back. The phone asks the user to confirm.",
+        ToolSpecs.CHOOSE_PROVIDER to "Pass on the user's pick from the shortlist of shops Kural just read out: 1, 2, 3, auto (let Kural choose), or the shop name. Only after a tablet update asked the user to choose.",
+        ToolSpecs.CALL_CONTACT to "Have Kural's server phone a family member (a real phone call, Kural's voice talks to them), e.g. to help them when they are stranded. The phone asks the user to confirm.",
     )
     private val PARAM_DOCS = mapOf(
         "recipient" to "Relationship id from the configured list, e.g. son. Never a name or phone number.",
@@ -56,8 +61,14 @@ object LiveProtocol {
         "relationship" to "One of: son, daughter, mother, father, wife, husband, brother, sister, friend, doctor, emergency_contact.",
         "name" to "The person's name as the user said it.",
         "phone" to "The phone number as digits only, e.g. 9876543210. Omit if the user did not say one.",
-        "setting" to "demo_mode or speak_replies.",
+        "setting" to "speak_replies, wake_word or mute.",
+        "word" to "The new wake word exactly as the user said it, e.g. Amma or Hey Kural. One to three words.",
         "value" to "on or off.",
+        "address" to "The full address as the user said it: house/street, area, city, landmark.",
+        "problem" to "The problem in a few words, in the user's language, e.g. 'water pipe leaking in kitchen'.",
+        "category" to "electrician, plumber, mechanic, or other.",
+        "choice" to "1, 2 or 3 for the option number, auto if the user wants Kural to decide, or the shop name as the user said it.",
+        "purpose" to "Why Kural is calling them, in a few words, e.g. 'tyre punctured, needs a mechanic where he is'.",
     )
 
     fun functionDeclarations(): JSONArray = JSONArray().apply {

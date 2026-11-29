@@ -68,6 +68,41 @@ class KuralApi(
         }
     }
 
+    /** Backend missions (find help, place calls, WhatsApp via Adiyan). */
+    val missions: MissionService = object : MissionService {
+        override suspend fun startHelp(request: HelpRequest) = missionCall("/v1/missions/help", request.toJson())
+        override suspend fun callPerson(request: CallPersonRequest) = missionCall("/v1/missions/call-person", request.toJson())
+        override suspend fun status(missionId: String) =
+            missionCall("/v1/missions/" + java.net.URLEncoder.encode(missionId, "UTF-8"), body = null)
+        override suspend fun choose(missionId: String, choice: String) = missionCall(
+            "/v1/missions/" + java.net.URLEncoder.encode(missionId, "UTF-8") + "/choice",
+            org.json.JSONObject().put("choice", choice).toString(),
+        )
+    }
+
+    private suspend fun missionCall(path: String, body: String?): MissionStatus = withContext(Dispatchers.IO) {
+        val request = try {
+            Request.Builder().url(url(path)).apply {
+                if (body == null) get() else post(body.toRequestBody(JSON))
+            }.build()
+        } catch (e: IllegalArgumentException) {
+            throw MissionException("Backend URL is not valid", e)
+        }
+        try {
+            client.newCall(request).execute().use { response ->
+                val text = response.body?.string().orEmpty()
+                if (!response.isSuccessful) throw MissionException("HTTP ${response.code}")
+                try {
+                    MissionStatus.parse(text)
+                } catch (e: Exception) {
+                    throw MissionException("bad mission response", e)
+                }
+            }
+        } catch (e: IOException) {
+            throw MissionException("cannot reach backend", e)
+        }
+    }
+
     private fun url(path: String) = baseUrl().trimEnd('/') + path
 
     companion object {

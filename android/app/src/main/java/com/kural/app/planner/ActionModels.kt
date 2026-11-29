@@ -14,6 +14,14 @@ object ToolSpecs {
     const val REMOVE_CONTACT = "remove_contact"
     const val LIST_CONTACTS = "list_contacts"
     const val SET_SETTING = "set_setting"
+    const val SET_WAKE_WORD = "set_wake_word"
+
+    // Getting help through the backend: it finds people, calls them, and messages them on WhatsApp (Adiyan).
+    const val SET_HOME_ADDRESS = "set_home_address"
+    const val REQUEST_HELP = "request_help"
+    const val CALL_CONTACT = "call_contact"
+    /** The user's pick from the shortlist the server read out. Not sensitive: request_help was already confirmed. */
+    const val CHOOSE_PROVIDER = "choose_provider"
 
     /** Required argument keys for each tool. Missing keys reject the plan. */
     val arguments: Map<String, Set<String>> = mapOf(
@@ -27,6 +35,11 @@ object ToolSpecs {
         REMOVE_CONTACT to setOf("relationship"),
         LIST_CONTACTS to emptySet(),
         SET_SETTING to setOf("setting", "value"),
+        SET_WAKE_WORD to setOf("word"),
+        SET_HOME_ADDRESS to setOf("address"),
+        REQUEST_HELP to setOf("problem", "category"),
+        CALL_CONTACT to setOf("recipient", "purpose"),
+        CHOOSE_PROVIDER to setOf("choice"),
     )
 
     /** Keys a tool may take in addition to [arguments]. Anything else rejects the plan. */
@@ -38,7 +51,11 @@ object ToolSpecs {
         arguments[tool].orEmpty() + optionalArguments[tool].orEmpty()
 
     /** Settings that can be changed by voice, and nothing else. */
-    val VOICE_SETTINGS = setOf("speak_replies", "demo_mode")
+    // demo_mode is deliberately not here: a misheard word turned it on mid-demo, and demo mode blocks real calls.
+    val VOICE_SETTINGS = setOf("speak_replies", "wake_word", "mute")
+
+    /** Kinds of help the backend looks for. Anything else is sent as "other". */
+    val HELP_CATEGORIES = setOf("electrician", "plumber", "mechanic", "other")
 
     val names: Set<String> get() = arguments.keys
 

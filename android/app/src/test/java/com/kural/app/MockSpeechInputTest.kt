@@ -17,6 +17,15 @@ class MockSpeechInputTest {
         assertEquals(SpeechUnavailableException::class, failed!!::class)
     }
 
+    @Test fun naturalAnswersToShallICall() {
+        val yes = listOf("கூப்பிடு", "kooppidu", "Kooppidunga.", "சரிங்க", "ஆமாங்க", "call pannunga", "ok, call pannu",
+            "ஓகே", "haan ji", "theek hai, bulao", "yes please", "Go ahead!")
+        yes.forEach { assertEquals(it, VoiceConfirmation.Answer.YES, VoiceConfirmation.interpret(it)) }
+        val no = listOf("வேண்டாம்", "call pannadhe", "கூப்பிடாதே", "venaam", "don't call", "mat bulao")
+        no.forEach { assertEquals(it, VoiceConfirmation.Answer.NO, VoiceConfirmation.interpret(it)) }
+        assertEquals(VoiceConfirmation.Answer.UNCLEAR, VoiceConfirmation.interpret("fan eppo varum"))
+    }
+
     @Test fun voiceConfirmationWords() {
         assertEquals(Answer.YES, VoiceConfirmation.interpret("Anuppu"))
         assertEquals(Answer.YES, VoiceConfirmation.interpret("அனுப்பு"))

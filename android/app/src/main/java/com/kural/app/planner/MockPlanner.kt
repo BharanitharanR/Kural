@@ -17,6 +17,8 @@ class MockPlanner : Planner {
         val actions = mutableListOf<PlannedAction>()
         val replies = mutableListOf<String>()
 
+        helpPlan(text, tokens, relationship)?.let { return it }
+
         if (tokens.any { t -> PHOTO_WORDS.any { t.startsWith(it) } }) {
             val wantsSend = tokens.any { t -> SEND_WORDS.any { t.startsWith(it) } }
             if (relationship == null && wantsSend) {
@@ -59,6 +61,30 @@ class MockPlanner : Planner {
             return clarify("மன்னிக்கவும், புரியல. 'Photo eduthu en paiyanukku anuppu' மாதிரி சொல்லுங்க.")
         }
         return Plan(actions.take(ToolSpecs.MAX_ACTIONS), replies.first())
+    }
+
+    /** "Pipe odanjiduchu" -> request_help(plumber); "en paiyanukku call pannu, puncture" -> call_contact(son). */
+    private fun helpPlan(text: String, tokens: List<String>, relationship: RelationshipId?): Plan? {
+        fun has(words: List<String>) = tokens.any { t -> words.any { t.startsWith(it) } }
+        val category = when {
+            has(PLUMBER_WORDS) -> "plumber"
+            has(ELECTRICIAN_WORDS) -> "electrician"
+            has(MECHANIC_WORDS) -> "mechanic"
+            else -> null
+        }
+        val wantsCall = has(CALL_WORDS)
+        val said = text.replace(Regex("^\\s*(?:kural|குரல்)[,\\s]*", RegexOption.IGNORE_CASE), "").trim().trimEnd('.', '!')
+        if (relationship != null && (wantsCall || category == "mechanic")) {
+            return Plan(
+                listOf(PlannedAction(ToolSpecs.CALL_CONTACT, mapOf("recipient" to relationship.id, "purpose" to said), true)),
+                "சரி. Call பண்ண தயார் பண்றேன்.",
+            )
+        }
+        if (category == null) return null
+        return Plan(
+            listOf(PlannedAction(ToolSpecs.REQUEST_HELP, mapOf("problem" to said, "category" to category), true)),
+            "சரி. உதவிக்கு ஆள் தேடறேன்.",
+        )
     }
 
     private fun clarify(question: String) = Plan(emptyList(), question, clarification = question)
@@ -148,6 +174,10 @@ class MockPlanner : Planner {
         val SEND_WORDS = listOf("anupp", "send", "bhej", "அனுப்ப", "share")
         val TELL_WORDS = listOf("tell", "sollu", "solli", "சொல்ல", "bata", "bol", "message", "msg")
         val REMIND_WORDS = listOf("remind", "ninaivu", "நினைவு", "yaad", "alarm")
+        val PLUMBER_WORDS = listOf("pipe", "kuzhaai", "kuzhai", "குழாய", "leak", "tap", "plumb", "thanni", "தண்ணி", "पाइप", "nal")
+        val ELECTRICIAN_WORDS = listOf("current", "கரண்ட", "electric", "fan", "light", "switch", "short", "power", "மின", "बिजली", "wiring")
+        val MECHANIC_WORDS = listOf("puncture", "panchar", "tyre", "tire", "mechanic", "vandi", "வண்டி", "பஞ்சர", "breakdown")
+        val CALL_WORDS = listOf("call", "kooppidu", "koopidu", "கூப்பிடு", "ring", "phone")
         val TOMORROW_WORDS = setOf("tomorrow", "naalai", "naale", "நாளை", "kal")
 
         // Order matters: the first relationship found wins.

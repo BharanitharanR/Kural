@@ -160,8 +160,11 @@ mic (16 kHz PCM) ──WebSocket──► Gemini Live (gemini-3.8-live)
   ```
 
   The script mints a token valid for 8 hours and hands it to the debug app over adb. The key stays in your shell.
-- Tap the mic once and speak. Kural is half-duplex: the mic is ignored while Gemini is talking, so the tablet speaker
-  doesn't trigger itself. Tap again to stop; the session also closes after 90 s of silence.
+- Tap the mic once and speak. You can interrupt Kural: while it talks, the tablet's echo cancelling removes most of its own
+  voice and only clearly louder sound (you, close to the tablet) is passed on, so Gemini stops and listens
+  (`live/BargeInGate.kt`; the Debug trace shows the mic level heard while Kural spoke, for tuning). Tap again to stop;
+  the session also closes after 90 s of silence. Phone calls can be interrupted too: the backend paces audio to Exotel
+  and clears it when the caller talks.
 - Gemini never confirms anything. For `send_photo`/`share_text` it is told "waiting for the user" and may ask aloud,
   but only the **அனுப்பு / Cancel** buttons, or the user's own transcribed "அனுப்பு" / "வேண்டாம்", release the action.
 - Settings → Voice lets you switch to Android's recogniser on devices that have one (language ta-IN / en-IN / hi-IN).
@@ -173,7 +176,7 @@ Nothing needs to be typed. Tap the mic and say, for example:
 
 - "என் மகன் பெயர் Bharani, நம்பர் 98765 43210" / "My son is Bharani, number …" → `save_contact`
 - "Remove my son" → `remove_contact`; "Who have you saved?" → `list_contacts` (numbers masked)
-- "Demo mode on", "don't speak your answers" → `set_setting` (only `demo_mode` and `speak_replies`)
+- "Don't speak your answers" → `set_setting` (only `speak_replies`; demo mode is not voice-changeable)
 
 Kural reads the name and number back; the tablet then asks for confirmation before saving, removing or changing
 anything. A misheard number is reported before you are asked. The keyboard is hidden behind "⌨ Type instead".
@@ -190,6 +193,26 @@ accounts can only call verified numbers.
 
 Port note: on a Mac that also runs another service on :8000, run the backend on another port (e.g. `--port 8010`)
 and set the tablet's server URL to match.
+
+## Home screen, wake word and mute
+
+- Home is just **KURAL** and a live waveform (green: you, terracotta: Kural). The text conversation and a keyboard
+  (only for when you can't speak) are on the **Conversation** screen.
+- When the app opens, Kural connects and says it is ready. After a quiet minute the conversation ends and the tablet
+  listens for its name (**"Kural" / "குரல்"**, changeable by voice: "இனிமே ‘அம்மா’ன்னு கூப்பிட்டா கேளு"). Speech
+  without the name is ignored silently (`live/WakeWord.kt`).
+- **Mute** turns the mic fully off (also "Kural, mute" by voice); only a tap turns it back on.
+- Yes/no questions are answered by voice ("சரி" / "வேண்டாம்"); buttons hide behind "Tap instead".
+
+## Getting help (backend missions)
+
+"current illa" / "pipe odanjiduchu" → `request_help`; "en paiyanukku call pannu, puncture" → `call_contact`. The backend
+finds nearby shops (Google Places if `GOOGLE_PLACES_API_KEY` is set, else OpenStreetMap), Kural reads out three and
+you pick one by voice, Kural phones it (Exotel + Gemini Live), and tells you what they said. Set your home address by
+voice first ("என் வீடு …, area, city").
+
+**Demo safety:** start the backend with `HELP_DEMO_PROVIDER_PHONE=<a verified number>` so every "shop" call goes to
+that number instead of a real business. `docs/dev_mission_stub.py` is a scripted stand-in backend for UI work.
 
 ## Safety
 

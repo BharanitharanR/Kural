@@ -34,6 +34,9 @@ class ServiceProvider:
     lng: float | None = None
     address: str | None = None
     source: str = "osm"
+    rating: float | None = None
+    open_now: bool | None = None
+    distance_m: int | None = None
 
 
 @dataclass
@@ -54,10 +57,14 @@ class HelpMission:
     created_at: str = field(default_factory=lambda: datetime.now(timezone.utc).isoformat())
     session_id: str | None = None
     persist_callback: Callable[[Any], None] | None = field(default=None, init=False, repr=False, compare=False)
+    # Shortlist read out to the user while status == "choosing"; no phone numbers (the tablet doesn't need them).
+    options: list[dict[str, Any]] = field(default_factory=list)
+    choice: str | None = None
+    choice_event: asyncio.Event | None = field(default=None, repr=False, compare=False)
 
-    def add_step(self, text: str) -> None:
+    def add_step(self, text: str, spoken: str | None = None) -> None:
         self.steps.append({"at": datetime.now(timezone.utc).isoformat(), "text": text})
-        self.spoken_update = text
+        self.spoken_update = spoken or text
         if self.persist_callback:
             self.persist_callback(self)
 
@@ -119,24 +126,60 @@ class PlacesResolver:
     async def nearby(self, category: str, lat: float, lng: float, radius_m: int = 5000) -> list[ServiceProvider]:
         demo_phone = demo_provider_phone()
         if not demo_phone:
-            return await self._nearby_osm(category, lat, lng, radius_m)
+            return await self._nearby_source(category, lat, lng, radius_m)
         # Demo mode: never phone or message a real business. Keep a real nearby name for the story if one exists,
         # but every call/WhatsApp goes to HELP_DEMO_PROVIDER_PHONE, and only the first provider is tried.
         try:
-            found = await self._nearby_osm(category, lat, lng, radius_m)
-        except Exception:  # Overpass down or slow: the demo still works
+            found = await self._nearby_source(category, lat, lng, radius_m)
+        except Exception:  # search down or slow: the demo still works
             found = []
-        if not found:
-            found = [ServiceProvider(
-                provider_id=f"demo-{category}",
-                name=os.getenv("HELP_DEMO_PROVIDER_NAME") or f"Demo {category.title()} Service",
-                phone=demo_phone, category=category, lat=lat, lng=lng, source="demo",
-            )]
-        limit = max(1, int(os.getenv("HELP_DEMO_MAX_PROVIDERS", "1")))
+        if len(found) < 3:
+            found = found + demo_shops(category, lat, lng, demo_phone)[: 3 - len(found)]
         for provider in found:
             provider.phone = demo_phone
             provider.source = f"{provider.source}+demo-phone"
-        return found[:limit]
+        return found  # names stay real; how many get called is capped by call_limit()
+
+    async def _nearby_source(self, category: str, lat: float, lng: float, radius_m: int) -> list[ServiceProvider]:
+        if os.getenv("GOOGLE_PLACES_API_KEY"):
+            return await self._nearby_google(category, lat, lng, radius_m)
+        return await self._nearby_osm(category, lat, lng, radius_m)
+
+    async def _nearby_google(self, category: str, lat: float, lng: float, radius_m: int) -> list[ServiceProvider]:
+        """Google Places API (New) Text Search, biased to the user's location. Needs GOOGLE_PLACES_API_KEY."""
+        body = {
+            "textQuery": GOOGLE_QUERIES.get(category, GOOGLE_QUERIES["other"]),
+            "locationBias": {"circle": {"center": {"latitude": lat, "longitude": lng}, "radius": float(min(radius_m, 50000))}},
+            "maxResultCount": 10,
+        }
+        headers = {
+            "X-Goog-Api-Key": os.environ["GOOGLE_PLACES_API_KEY"],
+            "X-Goog-FieldMask": "places.id,places.displayName,places.internationalPhoneNumber,places.nationalPhoneNumber,"
+                                "places.location,places.rating,places.currentOpeningHours.openNow,places.formattedAddress",
+        }
+        async with httpx.AsyncClient(timeout=15.0) as client:
+            response = await client.post("https://places.googleapis.com/v1/places:searchText", json=body, headers=headers)
+            response.raise_for_status()
+            payload = response.json()
+        providers: list[ServiceProvider] = []
+        for place in payload.get("places", []):
+            phone = place.get("internationalPhoneNumber") or place.get("nationalPhoneNumber")
+            if not phone:
+                continue
+            loc = place.get("location", {})
+            providers.append(ServiceProvider(
+                provider_id=f"gplace-{place.get('id')}",
+                name=(place.get("displayName") or {}).get("text") or f"{category.title()} service",
+                phone=_normalize_phone(phone),
+                category=category,
+                lat=loc.get("latitude"),
+                lng=loc.get("longitude"),
+                address=place.get("formattedAddress"),
+                source="google",
+                rating=place.get("rating"),
+                open_now=(place.get("currentOpeningHours") or {}).get("openNow"),
+            ))
+        return providers
 
     async def _nearby_osm(self, category: str, lat: float, lng: float, radius_m: int = 5000) -> list[ServiceProvider]:
         selector = SERVICE_QUERIES.get(category, SERVICE_QUERIES["other"])
@@ -222,12 +265,48 @@ class AdiyanWhatsAppAdapter:
 
 
 class HelpRescueRuntime:
-    def __init__(self, places: PlacesResolver | None = None, adiyan: AdiyanWhatsAppAdapter | None = None, store: MissionStore | None = None) -> None:
+    def __init__(self, places: PlacesResolver | None = None, adiyan: AdiyanWhatsAppAdapter | None = None,
+                 store: MissionStore | None = None, summarize_text=None) -> None:
         self._missions: dict[str, HelpMission] = {}
         self._person_missions: dict[str, CallPersonMission] = {}
         self.store = store or MissionStore()
         self.places = places or PlacesResolver()
         self.adiyan = adiyan or AdiyanWhatsAppAdapter()
+        # async (prompt) -> str; Gemini by default. Tests pass a fake.
+        self.summarize_text = summarize_text or gemini_text
+
+    async def summarize_provider_call(self, mission, provider_name: str, start: int, what: str) -> str:
+        """One short sentence, in the user's language, of what the provider actually said on the call
+        (can they come, when, how much). Falls back to quoting them if Gemini is unavailable."""
+        await asyncio.sleep(float(os.getenv("HELP_TRANSCRIPT_SETTLE_S", "1.5")))  # last words arrive after hang-up
+        turns: list[list[str]] = []
+        for t in mission.transcript[start:]:
+            who = "kural" if t.get("speaker") == "kural" else "provider"
+            if turns and turns[-1][0] == who:
+                turns[-1][1] += t.get("text", "")
+            else:
+                turns.append([who, t.get("text", "")])
+        said = " ".join(text.strip() for who, text in turns if who == "provider").strip()
+        lang = _LANGUAGE_NAMES.get((mission.locale or "").lower()[:2], "Hindi")
+        if not said:
+            return {"Tamil": f"{provider_name} எடுத்தாங்க, ஆனா எதுவும் சொல்லல.",
+                    "Hindi": f"{provider_name} ने फ़ोन उठाया, पर कुछ नहीं कहा."}.get(lang, f"{provider_name} answered but said nothing.")
+        convo = "\n".join(f"{'Kural' if who == 'kural' else provider_name}: {text.strip()}" for who, text in turns if text.strip())
+        prompt = (
+            f"A phone call between Kural (an AI assistant calling for an elderly user) and {provider_name} about {what}.\n"
+            f"Transcript:\n{convo}\n\n"
+            f"Write ONE short sentence in {lang} for the user saying whether {provider_name} can come, when, and the "
+            f"charge, using only what {provider_name} actually said. Leave out anything not said. Plain text only."
+        )
+        try:
+            summary = (await self.summarize_text(prompt) or "").strip().strip('"')
+            if summary:
+                return summary[:300]
+        except Exception as exc:
+            logger.warning("Call summary failed (%s); quoting the provider instead", type(exc).__name__)
+        quote = said[:160]
+        return {"Tamil": f"{provider_name} சொன்னது: “{quote}”", "Hindi": f"{provider_name} ने कहा: “{quote}”"}.get(
+            lang, f"{provider_name} said: “{quote}”")
 
     def create_help(self, problem: str, category: str, location: dict[str, Any], locale: str, session_id: str | None = None) -> HelpMission:
         from uuid import uuid4
@@ -246,10 +325,23 @@ class HelpRescueRuntime:
         return mission
 
     def _persist(self, mission: HelpMission | CallPersonMission) -> None:
-        snapshot = asdict(mission)
+        # asdict() deep-copies every field: take out the callback (it points back at this runtime) and the
+        # asyncio.Event used while choosing, which can't be copied or stored.
+        saved = {name: getattr(mission, name) for name in ("persist_callback", "choice_event") if hasattr(mission, name)}
+        for name in saved:
+            setattr(mission, name, None)
+        try:
+            snapshot = asdict(mission)
+        finally:
+            for name, value in saved.items():
+                setattr(mission, name, value)
         snapshot.pop("persist_callback", None)
+        snapshot.pop("choice_event", None)
         mission_type = "help" if isinstance(mission, HelpMission) else "call_person"
-        self.store.save(mission.mission_id, mission_type, mission.status, snapshot, mission.session_id)
+        try:
+            self.store.save(mission.mission_id, mission_type, mission.status, snapshot, mission.session_id)
+        except Exception:  # a storage hiccup must never stop a live call
+            logger.exception("Could not persist mission %s", mission.mission_id)
 
     def find_active(self, session_id: str) -> HelpMission | CallPersonMission | None:
         row = self.store.active_for_session(session_id)
@@ -335,7 +427,16 @@ class HelpRescueRuntime:
         if not address:
             raise ValueError("Help mission requires lat/lng or an address")
         mission.add_step("Locating the reported address.")
-        mission.location = await self.places.geocode(address)
+        geo = await self.geocode_loose(address)
+        if geo is None:
+            if not demo_provider_phone():
+                raise ValueError(f"Could not locate address: {address}")
+            # Demo: carry on with demo shops; the provider still hears the address as the user said it.
+            mission.add_step("Could not pin the address on the map; using it as said.")
+            mission.location = {"lat": 0.0, "lng": 0.0, "address": address}
+            return
+        # Keep the user's own wording for the call; the map's long display name is kept separately.
+        mission.location = {**geo, "resolved_address": geo.get("address"), "address": address}
 
     async def find_providers(self, mission: HelpMission) -> list[ServiceProvider]:
         await self.prepare_location(mission)
@@ -346,8 +447,67 @@ class HelpRescueRuntime:
             float(mission.location["lng"]),
             int(mission.location.get("radius_m", 5000)),
         )
+        providers = rank_providers(providers, float(mission.location["lat"]), float(mission.location["lng"]))
         mission.providers = providers
         return providers
+
+    async def geocode_loose(self, description: str) -> dict[str, Any] | None:
+        """The caller's words often aren't a findable address ("NH44 near Krishnagiri toll plaza").
+        Try the whole phrase, then the place names in it (longest first)."""
+        parts = [p.strip() for p in description.split(",") if p.strip()]
+        # "Flat 2A, Green Park Towers, Madhapur, Hyderabad" -> drop leading parts first, so the city stays
+        # attached (a lone area name can match a village of the same name in another state).
+        suffixes = [", ".join(parts[i:]) for i in range(1, len(parts) - 1)]
+        for candidate in [description] + suffixes + place_candidates(description):
+            try:
+                return await self.places.geocode(candidate)
+            except Exception:
+                continue
+        return None
+
+    def choose(self, mission_id: str, choice: str) -> HelpMission:
+        """The user's pick from the shortlist: "1".."n", "auto" (Kural decides), or part of a name."""
+        mission = self._missions.get(mission_id)
+        if mission is None:
+            raise ValueError(f"Mission not found: {mission_id}")
+        if mission.status != "choosing" or mission.choice_event is None:
+            raise ValueError("This mission is not waiting for a choice")
+        picked = resolve_choice(choice, mission.options)
+        if picked is None:
+            raise ValueError(f"Not one of the options: {choice}")
+        mission.choice = picked
+        mission.choice_event.set()
+        return mission
+
+    async def wait_for_choice(self, mission: HelpMission) -> list[ServiceProvider]:
+        """Pause with a spoken shortlist; reorder providers by the user's pick (or Kural's after a timeout)."""
+        shortlist = mission.providers[:3]
+        if len(shortlist) < 2:
+            return mission.providers
+        mission.options = [
+            {"index": i + 1, "name": p.name, "distance_m": p.distance_m, "rating": p.rating, "open_now": p.open_now,
+             "address": p.address}
+            for i, p in enumerate(shortlist)
+        ]
+        mission.choice_event = asyncio.Event()
+        mission.status = "choosing"
+        mission.add_step(
+            f"Found {len(shortlist)} {mission.category}s; asking the user to pick.",
+            spoken=choice_prompt(mission.options, mission.locale),
+        )
+        try:
+            await asyncio.wait_for(mission.choice_event.wait(), timeout=float(os.getenv("HELP_CHOICE_TIMEOUT_S", "90")))
+        except asyncio.TimeoutError:
+            mission.choice = "auto"
+        picked = mission.choice or "auto"
+        index = 0 if picked == "auto" else int(picked) - 1
+        chosen = mission.providers[index]
+        reason = "nearest" + (" open" if chosen.open_now else "") + (f", rated {chosen.rating}" if chosen.rating else "")
+        who = "Kural picked" if picked == "auto" else "User picked"
+        mission.add_step(f"{who} {chosen.name} ({reason}).", spoken=picked_sentence(chosen.name, picked == "auto", mission.locale))
+        mission.options = []
+        mission.choice_event = None
+        return [chosen] + [p for i, p in enumerate(mission.providers) if i != index]
 
     def voice_prompt_for_provider(self, mission: HelpMission, provider: ServiceProvider) -> str:
         location = mission.location.get("address") or (
@@ -360,8 +520,9 @@ class HelpRescueRuntime:
             "Tell the provider you are an AI assistant calling on behalf of the user. "
             "Ask whether they can come to the location, their earliest ETA, and the visit/service charge. "
             "Do not book, promise payment, or claim confirmation. "
-            "Speak in the provider's language and keep the conversation short. "
-            "If they cannot help, politely end the call."
+            "Keep the conversation short. "
+            "If they cannot help, politely end the call. "
+            + language_rule(mission.locale)
         )
 
     def voice_prompt_for_person(self, mission: CallPersonMission) -> str:
@@ -372,7 +533,8 @@ class HelpRescueRuntime:
             "First understand the problem. Then ask for their location using landmarks, "
             "road/highway name, nearby town, direction of travel, and any other useful clues. "
             "Repeat the location back for confirmation. Do not invent a location. "
-            "Keep the conversation calm, short, and natural."
+            "Keep the conversation calm, short, and natural. "
+            + language_rule(mission.locale)
         )
 
     def get_voice_prompt(self, mission_id: str) -> str:
@@ -417,10 +579,13 @@ class HelpRescueRuntime:
                 mission.add_step(mission.result_summary)
                 return
 
-            for index, provider in enumerate(providers[:5]):
+            providers = await self.wait_for_choice(mission)
+            mission.providers = providers
+            for index, provider in enumerate(providers[:call_limit()]):
                 mission.current_provider_index = index
                 mission.status = "calling"
                 mission.add_step(f"Calling {provider.name}.")
+                transcript_start = len(mission.transcript)
                 try:
                     call = await exotel_adapter.start_call(
                         mission.mission_id,
@@ -428,7 +593,6 @@ class HelpRescueRuntime:
                         custom_prompt=self.voice_prompt_for_provider(mission, provider),
                     )
                     mission.call_sids.append(call["call_sid"])
-            self._persist(mission)
                     self._persist(mission)
                     status = await exotel_adapter.wait_for_terminal(call["call_sid"], timeout_seconds=180)
                 except Exception as exc:
@@ -437,9 +601,10 @@ class HelpRescueRuntime:
                     mission.add_step(f"Call to {provider.name} failed: {type(exc).__name__}")
 
                 if status == "completed":
+                    summary = await self.summarize_provider_call(mission, provider.name, transcript_start, mission.problem)
                     mission.status = "done"
-                    mission.result_summary = f"{provider.name} answered the call. Kural completed the provider conversation."
-                    mission.add_step(mission.result_summary)
+                    mission.result_summary = summary
+                    mission.add_step(f"{provider.name} answered: {summary}", spoken=summary)
                     return
 
                 mission.add_step(f"{provider.name} did not answer.")
@@ -501,20 +666,32 @@ class HelpRescueRuntime:
                 mission.add_step(mission.result_summary)
                 return
 
-            geo = await self.places.geocode(description)
-            mission.location.update(geo)
-            mission.add_step(f"Location resolved near {geo.get('address', description)}.")
-
-            providers = await self.places.nearby("mechanic", float(geo["lat"]), float(geo["lng"]), 10000)
+            geo = await self.geocode_loose(description)
+            if geo is None and not demo_provider_phone():
+                mission.status = "failed"
+                mission.result_summary = f"Could not find '{description}' on the map."
+                mission.add_step(mission.result_summary)
+                return
+            if geo is None:
+                # Demo: still dispatch the demo mechanic, passing on the caller's own words.
+                geo = {"lat": 0.0, "lng": 0.0, "address": description}
+                mission.add_step(f"Could not pin '{description}' on the map; passing the caller's description on.")
+                providers = demo_shops("mechanic", None, None, demo_provider_phone())
+            else:
+                mission.location.update(geo)
+                mission.add_step(f"Location resolved near {geo.get('address', description)}.")
+                providers = await self.places.nearby("mechanic", float(geo["lat"]), float(geo["lng"]), 10000)
             if not providers:
                 mission.status = "failed"
                 mission.result_summary = "No nearby mechanic with a published phone number was found."
                 mission.add_step(mission.result_summary)
                 return
 
-            for provider in providers[:5]:
+            providers = rank_providers(providers, float(geo["lat"]), float(geo["lng"]))
+            for provider in providers[:call_limit()]:
                 mission.status = "calling"
                 mission.add_step(f"Calling {provider.name} near the caller.")
+                transcript_start = len(mission.transcript)
                 try:
                     call = await exotel_adapter.start_call(
                         mission.mission_id,
@@ -523,7 +700,8 @@ class HelpRescueRuntime:
                             f"You are Kural calling {provider.name}. A family member is stranded at "
                             f"{geo.get('address', description)} with a tyre puncture. "
                             "Ask if you can reach them, ETA, and visit/service charge. "
-                            "You are an AI assistant. Do not confirm payment or booking without approval."
+                            "You are an AI assistant. Do not confirm payment or booking without approval. "
+                            + language_rule(mission.locale)
                         ),
                     )
                     status = await exotel_adapter.wait_for_terminal(call["call_sid"], timeout_seconds=180)
@@ -531,9 +709,11 @@ class HelpRescueRuntime:
                     status = "failed"
 
                 if status == "completed":
+                    summary = await self.summarize_provider_call(
+                        mission, provider.name, transcript_start, f"helping {mission.name} with: {mission.goal}")
                     mission.status = "done"
-                    mission.result_summary = f"Found and contacted {provider.name} near the caller."
-                    mission.add_step(mission.result_summary)
+                    mission.result_summary = summary
+                    mission.add_step(f"{provider.name} answered: {summary}", spoken=summary)
                     return
 
                 if self.adiyan.configured:
@@ -562,6 +742,183 @@ class HelpRescueRuntime:
             mission.status = "failed"
             mission.result_summary = "Kural could not complete the rescue mission."
             mission.add_step(f"Mission failed: {type(exc).__name__}")
+
+
+GOOGLE_QUERIES = {
+    "electrician": "electrician",
+    "plumber": "plumber",
+    "mechanic": "mechanic tyre puncture repair",
+    "other": "home repair service",
+}
+
+
+_NOT_PLACES = {
+    "i", "im", "am", "near", "on", "the", "at", "in", "and", "my", "a", "an", "is", "naan", "irukken", "kitta",
+    "pakkathula", "tyre", "tire", "puncture", "punctured", "bike", "car", "road", "highway", "nh", "toll", "plaza",
+    "bus", "stand", "stop", "petrol", "pump", "bunk", "kural", "yes", "no", "ok", "okay", "hello", "help",
+}
+
+
+def place_candidates(text: str) -> list[str]:
+    """Likely place names in what the caller said: multi-word runs first, then single words, longest first."""
+    words = [w.strip(".,!?;:'\"()") for w in (text or "").split()]
+    good = [w for w in words if len(w) > 3 and w.lower() not in _NOT_PLACES and not any(c.isdigit() for c in w)]
+    runs, current = [], []
+    for w in words:
+        if w in good:
+            current.append(w)
+        else:
+            if len(current) > 1:
+                runs.append(" ".join(current))
+            current = []
+    if len(current) > 1:
+        runs.append(" ".join(current))
+    singles = sorted(set(good), key=len, reverse=True)
+    seen, out = set(), []
+    for c in runs + singles:
+        if c.lower() not in seen:
+            seen.add(c.lower())
+            out.append(c)
+    return out[:6]
+
+
+DEMO_SHOP_NAMES = {
+    "electrician": ["Selvam Electricals", "Sri Murugan Electric Works", "City Power Services"],
+    "plumber": ["Selvam Plumbing", "Sri Murugan Pipe Works", "City Water Services"],
+    "mechanic": ["Selvam Tyres", "Sri Murugan Auto Works", "City Puncture Shop"],
+    "other": ["Selvam Services", "Sri Murugan Repairs", "City Home Services"],
+}
+
+
+def demo_shops(category: str, lat: float | None, lng: float | None, phone: str | None) -> list[ServiceProvider]:
+    """Made-up shops for demos (HELP_DEMO_PROVIDER_NAME="A, B, C" overrides the names). All share the demo phone."""
+    names = [n.strip() for n in (os.getenv("HELP_DEMO_PROVIDER_NAME") or "").split(",") if n.strip()]
+    names = names or DEMO_SHOP_NAMES.get(category, DEMO_SHOP_NAMES["other"])
+    offsets = [0.007, 0.013, 0.024]  # ~0.8, 1.4, 2.7 km north, so the read-out has distances
+    return [
+        ServiceProvider(
+            provider_id=f"demo-{category}-{i + 1}", name=name, phone=phone or "", category=category,
+            lat=(lat + offsets[i % 3]) if lat is not None else None, lng=lng, source="demo",
+        )
+        for i, name in enumerate(names[:3])
+    ]
+
+
+_LANGUAGE_NAMES = {"ta": "Tamil", "hi": "Hindi", "en": "Indian English", "te": "Telugu", "kn": "Kannada",
+                   "ml": "Malayalam", "mr": "Marathi", "bn": "Bengali", "gu": "Gujarati"}
+
+
+def language_rule(locale: str | None) -> str:
+    """Phone lines are noisy and short replies get mis-heard as foreign languages (a test call drifted into
+    Portuguese). Start in the user's language and only ever switch between Indian languages and English."""
+    start = _LANGUAGE_NAMES.get((locale or "").lower()[:2], "Hindi")
+    return (
+        f"LANGUAGE: this call is in India. Start in {start}. If the other person clearly speaks another Indian language "
+        "(Tamil, Hindi, Telugu, Kannada, Malayalam, Marathi, Bengali, Gujarati) or English, or a mix like Tanglish, "
+        "switch to it. Never speak any non-Indian language other than English, even if a short or noisy reply sounds "
+        "like one; if unsure, stay in the language you are using. If the caller starts talking while you speak, stop "
+        "and listen."
+    )
+
+
+async def gemini_text(prompt: str) -> str:
+    """Short text answer from Gemini (GEMINI_MODEL, then GEMINI_FALLBACK_MODELS), 12 s per model."""
+    from google import genai
+    client = genai.Client(api_key=os.environ["GEMINI_API_KEY"])
+    models = [os.getenv("GEMINI_MODEL", "gemini-3.8-flash")] + [
+        m.strip() for m in os.getenv("GEMINI_FALLBACK_MODELS", "gemini-3.7-flash,gemini-3.5-flash").split(",") if m.strip()]
+    last: Exception | None = None
+    for model in dict.fromkeys(models):
+        try:
+            response = await asyncio.wait_for(client.aio.models.generate_content(model=model, contents=prompt), timeout=12)
+            if response.text:
+                return response.text
+        except Exception as exc:  # overloaded, quota, timeout: try the next model
+            last = exc
+    raise RuntimeError(f"no summary: {type(last).__name__ if last else 'empty'}")
+
+
+def call_limit() -> int:
+    """How many providers a mission may phone. In demo mode only HELP_DEMO_MAX_PROVIDERS (default 1)."""
+    if demo_provider_phone():
+        return max(1, int(os.getenv("HELP_DEMO_MAX_PROVIDERS", "1")))
+    return 5
+
+
+def _distance_m(lat1: float, lng1: float, lat2: float | None, lng2: float | None) -> int | None:
+    if lat2 is None or lng2 is None:
+        return None
+    import math
+    r = 6371000.0
+    p1, p2 = math.radians(lat1), math.radians(lat2)
+    dp, dl = p2 - p1, math.radians(lng2 - lng1)
+    a = math.sin(dp / 2) ** 2 + math.cos(p1) * math.cos(p2) * math.sin(dl / 2) ** 2
+    return int(2 * r * math.asin(math.sqrt(a)))
+
+
+def rank_providers(providers: list[ServiceProvider], lat: float, lng: float) -> list[ServiceProvider]:
+    """Open-now first, then nearest, then best rated. Unknown opening hours count as possibly open."""
+    for p in providers:
+        p.distance_m = _distance_m(lat, lng, p.lat, p.lng)
+    return sorted(providers, key=lambda p: (
+        p.open_now is False,
+        p.distance_m if p.distance_m is not None else 10**9,
+        -(p.rating or 0.0),
+    ))
+
+
+_ORDINALS = {
+    "1": ["1", "one", "first", "onnu", "ondru", "mudhal", "ஒன்னு", "ஒன்று", "முதல்", "ek", "pehla", "पहला", "एक"],
+    "2": ["2", "two", "second", "rendu", "irandu", "ரெண்டு", "இரண்டு", "do", "doosra", "दूसरा", "दो"],
+    "3": ["3", "three", "third", "moonu", "moondru", "மூணு", "மூன்று", "teen", "teesra", "तीसरा", "तीन"],
+    "auto": ["auto", "you", "any", "nee", "neenga", "நீங்களே", "நீயே", "aap", "आप", "kural", "best"],
+}
+
+
+def resolve_choice(choice: str, options: list[dict[str, Any]]) -> str | None:
+    text = (choice or "").strip().lower()
+    if not text:
+        return None
+    for key, words in _ORDINALS.items():
+        if text == key or any(w == text or text.startswith(w + " ") for w in words):
+            return key if key == "auto" or int(key) <= len(options) else None
+    for opt in options:  # "Ramesh" -> the option whose name contains it
+        if text in str(opt.get("name", "")).lower():
+            return str(opt["index"])
+    return None
+
+
+def _km(distance_m: int | None) -> str:
+    if distance_m is None:
+        return ""
+    return f"{distance_m} m" if distance_m < 1000 else f"{distance_m / 1000:.1f} km"
+
+
+def choice_prompt(options: list[dict[str, Any]], locale: str) -> str:
+    lang = (locale or "en").lower()[:2]
+    parts = []
+    for o in options:
+        bits = [o["name"], _km(o.get("distance_m"))]
+        if o.get("rating"):
+            bits.append(f"{o['rating']}★")
+        if o.get("open_now") is True:
+            bits.append({"ta": "இப்போ திறந்திருக்கு", "hi": "अभी खुला है"}.get(lang, "open now"))
+        parts.append(f"{o['index']}. " + ", ".join(b for b in bits if b))
+    listing = "  ".join(parts)
+    if lang == "ta":
+        return f"{len(options)} பேர் கிடைச்சாங்க. {listing}. எதை கூப்பிடட்டும்? இல்லன்னா நானே தேர்ந்தெடுக்கட்டுமா?"
+    if lang == "hi":
+        return f"{len(options)} मिले. {listing}. किसे बुलाऊँ? या मैं खुद चुनूँ?"
+    return f"I found {len(options)}. {listing}. Which one should I call, or shall I choose?"
+
+
+def picked_sentence(name: str, auto: bool, locale: str) -> str:
+    lang = (locale or "en").lower()[:2]
+    if lang == "ta":
+        return f"{name}-ஐ {'நானே தேர்ந்தெடுத்தேன். ' if auto else ''}கூப்பிடறேன்."
+    if lang == "hi":
+        return f"{name} को {'मैंने चुना. ' if auto else ''}फ़ोन कर रहा हूँ."
+    return f"{'I picked' if auto else 'Calling'} {name}{'; calling now' if auto else ''}."
 
 
 def demo_provider_phone() -> str | None:

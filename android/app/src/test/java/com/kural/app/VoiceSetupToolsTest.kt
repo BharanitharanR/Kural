@@ -89,15 +89,17 @@ class VoiceSetupToolsTest {
         assertTrue(check(PlannedAction("save_contact", mapOf("relationship" to "son", "name" to "B", "phone" to "9", "email" to "x"))) is ValidationResult.Invalid)
         assertTrue(check(PlannedAction("save_contact", mapOf("relationship" to "nephew", "name" to "B"))) is ValidationResult.Invalid)
         assertTrue(check(PlannedAction("set_setting", mapOf("setting" to "backend_url", "value" to "http://evil"))) is ValidationResult.Invalid)
-        assertTrue(check(PlannedAction("set_setting", mapOf("setting" to "demo_mode", "value" to "on"))) is ValidationResult.Valid)
+        assertTrue(check(PlannedAction("set_setting", mapOf("setting" to "speak_replies", "value" to "off"))) is ValidationResult.Valid)
+        // Demo mode can't be switched by voice: a misheard word turned it on during a live demo.
+        assertTrue(check(PlannedAction("set_setting", mapOf("setting" to "demo_mode", "value" to "on"))) is ValidationResult.Invalid)
     }
 
     @Test fun setSettingByVoice() = runTest {
         val prefs = PreferencesStore(InMemoryKeyValueStore())
         var changed = 0
         ToolRouter(listOf(SetSettingTool(prefs) { changed++ }), RecordingGate(true)).run(listOf(
-            ValidatedAction("set_setting", mapOf("setting" to "demo_mode", "value" to "on"), true)))
-        assertTrue(prefs.demoMode)
+            ValidatedAction("set_setting", mapOf("setting" to "speak_replies", "value" to "off"), true)))
+        assertTrue(!prefs.speakReplies)
         assertEquals(1, changed)
     }
 }

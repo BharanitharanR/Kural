@@ -21,6 +21,8 @@ class PlanRequest(BaseModel):
     locale: str = Field(default="en-IN", max_length=24)
     # Optional device context, e.g. {"now": "2026-11-29T07:00:00+05:30"} so relative times can be resolved.
     context: dict[str, Any] | None = None
+    # Stable per-device id so the backend can recover the user's last mission ("when are they coming?").
+    session_id: str | None = Field(default=None, max_length=128)
 
 
 class PlannedAction(BaseModel):
@@ -64,11 +66,15 @@ class CapabilityListResponse(BaseModel):
 
 class HumanAPIMissionRequest(BaseModel):
     goal: str = Field(min_length=1, max_length=2000)
+    # Stable per-device id so the backend can recover the user's last mission ("when are they coming?").
+    session_id: str | None = Field(default=None, max_length=128)
 
 
 class HumanAPICallRequest(BaseModel):
     goal: str = Field(min_length=1, max_length=2000)
     phone_number: str = Field(min_length=8, max_length=32)
+    # Stable per-device id so the backend can recover the user's last mission ("when are they coming?").
+    session_id: str | None = Field(default=None, max_length=128)
 
 
 class HumanAPIApprovalRequest(BaseModel):
@@ -190,6 +196,8 @@ class HelpMissionRequest(BaseModel):
     category: HelpCategory
     location: MissionLocation
     locale: str = Field(default="en-IN", max_length=24)
+    # Stable per-device id so the backend can recover the user's last mission ("when are they coming?").
+    session_id: str | None = Field(default=None, max_length=128)
 
 
 class CallPersonRequest(BaseModel):
@@ -198,6 +206,8 @@ class CallPersonRequest(BaseModel):
     phone: str = Field(min_length=8, max_length=32)
     goal: str = Field(min_length=1, max_length=2000)
     locale: str = Field(default="en-IN", max_length=24)
+    # Stable per-device id so the backend can recover the user's last mission ("when are they coming?").
+    session_id: str | None = Field(default=None, max_length=128)
 
 
 class HelpMissionResponse(BaseModel):
@@ -206,6 +216,13 @@ class HelpMissionResponse(BaseModel):
     steps: list[dict[str, Any]] = Field(default_factory=list)
     result_summary: str | None = None
     spoken_update: str | None = None
+    # Present while status == "choosing": [{index, name, distance_m, rating, open_now, address}]. No phone numbers.
+    options: list[dict[str, Any]] = Field(default_factory=list)
+
+
+class HelpChoiceRequest(BaseModel):
+    # "1".."3", "auto" (Kural decides), or part of a provider's name.
+    choice: str = Field(min_length=1, max_length=120)
 
 
 class HelpMissionDetailResponse(HelpMissionResponse):

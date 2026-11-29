@@ -144,6 +144,7 @@ class HumanAPIMissionRuntime:
         )
         mission.status = "COMMITTED"
         self._persist(mission)
+        return mission
 
     def find_by_call_sid(self, call_sid: str) -> str | None:
         """Find the mission whose outbound call has this Exotel CallSid."""
