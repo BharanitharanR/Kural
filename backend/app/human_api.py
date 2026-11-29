@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 import asyncio
-from dataclasses import dataclass
+from dataclasses import asdict, dataclass
 from datetime import datetime, timezone
 from uuid import uuid4
 
@@ -141,7 +141,39 @@ class HumanAPIMissionRuntime:
         return None
 
     def get(self, mission_id: str) -> Mission:
+        if mission_id not in self._missions:
+            row = self.store.get(mission_id)
+            if row and row["mission_type"] == "human_api":
+                self._missions[mission_id] = self._from_snapshot(row["snapshot"])
         return self._get(mission_id)
+
+    def find_active(self, session_id: str) -> Mission | None:
+        row = self.store.active_for_session(session_id)
+        if not row:
+            return None
+        try:
+            return self.get(row["mission_id"])
+        except ValueError:
+            return None
+
+    def _persist(self, mission: Mission) -> None:
+        self.store.save(
+            mission.mission_id, "human_api", mission.status, asdict(mission), mission.session_id
+        )
+
+    @staticmethod
+    def _from_snapshot(data: dict) -> Mission:
+        return Mission(
+            mission_id=data["mission_id"],
+            status=data["status"],
+            goal=data["goal"],
+            provider=MockProvider(**data["provider"]),
+            result=data.get("result", {}),
+            transcript=data.get("transcript", []),
+            approval_required=data.get("approval_required", True),
+            approved=data.get("approved", False),
+            session_id=data.get("session_id"),
+        )
 
     def _get(self, mission_id: str) -> Mission:
         try:
