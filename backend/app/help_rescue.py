@@ -330,7 +330,7 @@ class HelpRescueRuntime:
                         custom_prompt=self.voice_prompt_for_provider(mission, provider),
                     )
                     mission.call_sids.append(call["call_sid"])
-                    status = await exotel_adapter.wait_for_terminal(call["call_sid"], timeout_seconds=45)
+                    status = await exotel_adapter.wait_for_terminal(call["call_sid"], timeout_seconds=180)
                 except Exception as exc:
                     logger.exception("Provider call failed provider=%s", provider.name)
                     status = "failed"
