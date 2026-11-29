@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import asyncio
+import re
 from dataclasses import asdict, dataclass
 from datetime import datetime, timezone
 from uuid import uuid4
@@ -154,6 +155,36 @@ class HumanAPIMissionRuntime:
             self._missions[row["mission_id"]] = self._from_snapshot(row["snapshot"])
             return row["mission_id"]
         return None
+
+    def update_result_from_transcript(self, mission_id: str) -> Mission:
+        mission = self.get(mission_id)
+        text = " ".join(item.get("text", "") for item in mission.transcript)
+        result = dict(mission.result)
+
+        time_match = re.search(r"\b(\d{1,2})(?::(\d{2}))?\s*(AM|PM|am|pm)\b", text)
+        if time_match:
+            hour = int(time_match.group(1))
+            minute = time_match.group(2) or "00"
+            meridiem = time_match.group(3).upper()
+            result["availability"] = f"{hour:02d}:{minute} {meridiem}"
+        else:
+            hindi_times = {"छह": "18:00", "सात": "19:00", "आठ": "20:00", "पाँच": "17:00", "पांच": "17:00"}
+            for word, value in hindi_times.items():
+                if word in text and "बजे" in text:
+                    result["availability"] = value
+                    break
+
+        charge_match = re.search(r"(?:₹|Rs\.?|INR)\s*(\d{2,6})|\b(\d{2,6})\s*(?:rupees|रुपये|रुपए)", text, re.I)
+        if charge_match:
+            result["visit_charge_inr"] = int(charge_match.group(1) or charge_match.group(2))
+        elif "दो सौ" in text or "दो सौ रुपये" in text:
+            result["visit_charge_inr"] = 200
+
+        if result.get("availability") or result.get("visit_charge_inr") is not None:
+            result["provider_name"] = mission.provider.name
+            mission.result = result
+            self._persist(mission)
+        return mission
 
     def get(self, mission_id: str) -> Mission:
         if mission_id not in self._missions:
