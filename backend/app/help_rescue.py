@@ -292,7 +292,7 @@ class HelpRescueRuntime:
         # async (prompt) -> str; Gemini by default. Tests pass a fake.
         self.summarize_text = summarize_text or gemini_text
         # Longer jobs (call brief, offer, a simulated shop): more time than a one-line summary.
-        self.long_text = (lambda prompt: gemini_text(prompt, timeout=45.0)) if summarize_text is None else summarize_text
+        self.long_text = (lambda prompt: gemini_text(prompt, timeout=25.0)) if summarize_text is None else summarize_text
         # MemBannk (app.memory.memory) and web research (negotiation.gemini_search); None turns each off.
         self.memory = memory
         self.search_fn = search_fn
@@ -1011,20 +1011,41 @@ def language_rule(locale: str | None) -> str:
     )
 
 
+# A model that just answered 429 (quota), 503 (overloaded) or timed out is skipped for a while instead of being
+# retried at every step: on a free-tier key that is what made a simulated shop call take minutes.
+_MODEL_COOLDOWN: dict[str, float] = {}
+
+
+def text_models() -> list[str]:
+    import time
+    models = [os.getenv("GEMINI_MODEL", "gemini-3.8-flash")] + [m.strip() for m in os.getenv(
+        "GEMINI_FALLBACK_MODELS", "gemini-3.5-flash-lite,gemini-3.1-flash-lite,gemini-flash-lite-latest,gemini-3.7-flash").split(",") if m.strip()]
+    models = list(dict.fromkeys(models))
+    now = time.monotonic()
+    ready = [m for m in models if _MODEL_COOLDOWN.get(m, 0) <= now]
+    return ready or models  # all cooling down: try them anyway
+
+
+def cool_down(model: str, exc: Exception) -> None:
+    import time
+    text = str(exc)
+    if isinstance(exc, asyncio.TimeoutError) or any(code in text for code in ("429", "503", "RESOURCE_EXHAUSTED", "UNAVAILABLE")):
+        _MODEL_COOLDOWN[model] = time.monotonic() + float(os.getenv("GEMINI_MODEL_COOLDOWN_S", "300"))
+
+
 async def gemini_text(prompt: str, timeout: float = 12.0) -> str:
-    """Short text answer from Gemini (GEMINI_MODEL, then GEMINI_FALLBACK_MODELS), `timeout` s per model."""
+    """Short text answer from Gemini: GEMINI_MODEL, then GEMINI_FALLBACK_MODELS, skipping models that are cooling down."""
     from google import genai
     client = genai.Client(api_key=os.environ["GEMINI_API_KEY"])
-    models = [os.getenv("GEMINI_MODEL", "gemini-3.8-flash")] + [
-        m.strip() for m in os.getenv("GEMINI_FALLBACK_MODELS", "gemini-3.7-flash,gemini-3.5-flash").split(",") if m.strip()]
     last: Exception | None = None
-    for model in dict.fromkeys(models):
+    for model in text_models():
         try:
             response = await asyncio.wait_for(client.aio.models.generate_content(model=model, contents=prompt), timeout=timeout)
             if response.text:
                 return response.text
         except Exception as exc:  # overloaded, quota, timeout: try the next model
             last = exc
+            cool_down(model, exc)
     raise RuntimeError(f"no summary: {type(last).__name__ if last else 'empty'}")
 
 

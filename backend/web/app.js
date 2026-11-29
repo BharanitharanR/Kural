@@ -229,15 +229,23 @@ let onCall = false, callSrc = null, callWith = "";
 const CALL_LANGUAGE = "Tamil";   // the language the family member at home speaks
 const CALL_TEXT_MODEL = "gemini-3.8-flash";
 const CALL_VOICES = { Kural: "Kore", Them: "Gacrux" };   // "Them" = the family member being called
-const TEXT_FALLBACKS = ["gemini-3.8-flash", "gemini-4-neon", "gemini-3.7-flash", "gemini-3.5-flash", "gemini-2.5-flash"];
+// Flash-lite models first after the main one: on a free-tier key they still answer in about a second.
+const TEXT_FALLBACKS = ["gemini-3.8-flash", "gemini-3.5-flash-lite", "gemini-3.1-flash-lite", "gemini-flash-lite-latest", "gemini-4-neon", "gemini-3.7-flash"];
+const modelCooldown = {};   // model -> time until which it is skipped (it just said 429/503)
 async function gemini(model, body) {
-  const models = model === CALL_TEXT_MODEL ? TEXT_FALLBACKS : [model];
+  const all = model === CALL_TEXT_MODEL ? TEXT_FALLBACKS : [model];
+  const ready = all.filter((m) => (modelCooldown[m] || 0) <= Date.now());
   let last = "";
-  for (const m of models) {
-    const r = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/${m}:generateContent`, {
-      method: "POST", headers: { "Content-Type": "application/json", "x-goog-api-key": geminiKey() }, body: JSON.stringify(body) });
+  for (const m of (ready.length ? ready : all)) {
+    let r;
+    try {
+      r = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/${m}:generateContent`, {
+        method: "POST", headers: { "Content-Type": "application/json", "x-goog-api-key": geminiKey() }, body: JSON.stringify(body),
+        signal: AbortSignal.timeout(30000) });
+    } catch { modelCooldown[m] = Date.now() + 300000; last = `Gemini ${m} timed out`; continue; }
     if (r.ok) return r.json();
     last = `Gemini ${m} HTTP ${r.status}`;
+    if ([429, 503].includes(r.status)) modelCooldown[m] = Date.now() + 300000;
     if (![429, 500, 503, 404].includes(r.status)) break;
   }
   throw new Error(last);

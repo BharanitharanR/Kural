@@ -95,20 +95,28 @@ async def resolve_area(location: dict[str, Any]) -> dict[str, Any]:
 
 
 # ---------- 3. research with Google Search ----------
+_SEARCH_OFF_UNTIL = 0.0
+
+
 async def gemini_search(prompt: str) -> tuple[str, list[dict[str, str]]]:
-    """Gemini with Google Search grounding: (answer text, [{"title", "url"}] sources)."""
+    """Gemini with Google Search grounding: (answer text, [{"title", "url"}] sources). The search quota is shared by
+    every model in the project, so one 429 turns research off for a while instead of trying model after model."""
+    import time
     from google import genai
     from google.genai import types
+    from .help_rescue import cool_down, text_models
 
+    global _SEARCH_OFF_UNTIL
+    if time.monotonic() < _SEARCH_OFF_UNTIL:
+        raise RuntimeError("web search quota used up; research skipped")
     client = genai.Client(api_key=os.environ["GEMINI_API_KEY"])
-    models = [os.getenv("GEMINI_RESEARCH_MODEL", os.getenv("GEMINI_MODEL", "gemini-3.8-flash"))] + [
-        m.strip() for m in os.getenv("GEMINI_FALLBACK_MODELS", "gemini-3.7-flash,gemini-3.5-flash").split(",") if m.strip()]
+    preferred = os.getenv("GEMINI_RESEARCH_MODEL")
     config = types.GenerateContentConfig(tools=[types.Tool(google_search=types.GoogleSearch())])
     last: Exception | None = None
-    for model in dict.fromkeys(models):
+    for model in ([preferred] if preferred else []) + text_models()[:3]:
         try:
             resp = await asyncio.wait_for(client.aio.models.generate_content(model=model, contents=prompt, config=config),
-                                          timeout=float(os.getenv("KURAL_RESEARCH_TIMEOUT_S", "40")))
+                                          timeout=float(os.getenv("KURAL_RESEARCH_TIMEOUT_S", "30")))
             sources: list[dict[str, str]] = []
             meta = resp.candidates[0].grounding_metadata if resp.candidates else None
             for chunk in (getattr(meta, "grounding_chunks", None) or [])[:12]:
@@ -119,6 +127,10 @@ async def gemini_search(prompt: str) -> tuple[str, list[dict[str, str]]]:
                 return resp.text, sources
         except Exception as exc:
             last = exc
+            if "429" in str(exc) or "RESOURCE_EXHAUSTED" in str(exc):
+                _SEARCH_OFF_UNTIL = time.monotonic() + float(os.getenv("KURAL_SEARCH_COOLDOWN_S", "600"))
+                break
+            cool_down(model, exc)
     raise RuntimeError(f"research failed: {type(last).__name__ if last else 'empty'}")
 
 
@@ -231,6 +243,7 @@ HOW TO TALK: this is a conversation, not a form.
 NEGOTIATING:
 - First get their full price (items, labour, delivery, extras). Then, if it is above the target, ask politely for their best price.
 - Use what you may offer and only true facts above (a real quote from another shop, the fair local price, a past price from memory).
+- NEVER tell them your target, your ceiling, or that the customer has a budget: those numbers are private. Ask for "your best price" or make a counter-offer below the target instead.
 - At most two counter-offers. Never agree above the ceiling: if they will not come within it, thank them and say you will check with the customer.
 - If they offer a trade (free delivery but a higher price, a substitute, another brand), accept it only if the brief allows it; otherwise say you will confirm with the customer.
 - Never agree to a deal, book, or promise payment yourself: the customer decides. Before ending, read back their final offer word for word.
