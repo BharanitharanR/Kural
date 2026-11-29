@@ -223,7 +223,59 @@ class HelpRescueRuntime:
         self._persist(mission)
         return mission
 
+    def _persist(self, mission: HelpMission | CallPersonMission) -> None:
+        snapshot = asdict(mission)
+        snapshot.pop("persist_callback", None)
+        mission_type = "help" if isinstance(mission, HelpMission) else "call_person"
+        self.store.save(mission.mission_id, mission_type, mission.status, snapshot, mission.session_id)
+
+    def find_active(self, session_id: str) -> HelpMission | CallPersonMission | None:
+        row = self.store.active_for_session(session_id)
+        if not row:
+            return None
+        try:
+            return self.get(row["mission_id"])
+        except ValueError:
+            return None
+
+    def _from_snapshot(self, row: dict[str, Any]) -> HelpMission | CallPersonMission:
+        data = row["snapshot"]
+        if row["mission_type"] == "help":
+            mission = HelpMission(
+                mission_id=data["mission_id"], status=data["status"],
+                problem=data["problem"], category=data["category"], locale=data["locale"],
+                location=data.get("location", {}),
+                providers=[ServiceProvider(**p) for p in data.get("providers", [])],
+                steps=data.get("steps", []), result_summary=data.get("result_summary"),
+                spoken_update=data.get("spoken_update"),
+                current_provider_index=data.get("current_provider_index", 0),
+                call_sids=data.get("call_sids", []), transcript=data.get("transcript", []),
+                created_at=data.get("created_at", datetime.now(timezone.utc).isoformat()),
+                session_id=data.get("session_id"),
+            )
+        else:
+            mission = CallPersonMission(
+                mission_id=data["mission_id"], status=data["status"],
+                relationship=data["relationship"], name=data["name"], phone=data["phone"],
+                goal=data["goal"], locale=data["locale"], steps=data.get("steps", []),
+                transcript=data.get("transcript", []), call_sids=data.get("call_sids", []),
+                location=data.get("location", {}), result_summary=data.get("result_summary"),
+                spoken_update=data.get("spoken_update"),
+                created_at=data.get("created_at", datetime.now(timezone.utc).isoformat()),
+                session_id=data.get("session_id"),
+            )
+        mission.persist_callback = self._persist
+        return mission
+
     def get(self, mission_id: str) -> HelpMission | CallPersonMission:
+        if mission_id not in self._missions and mission_id not in self._person_missions:
+            row = self.store.get(mission_id)
+            if row:
+                mission = self._from_snapshot(row)
+                if isinstance(mission, HelpMission):
+                    self._missions[mission_id] = mission
+                else:
+                    self._person_missions[mission_id] = mission
         if mission_id in self._missions:
             return self._missions[mission_id]
         if mission_id in self._person_missions:
@@ -244,6 +296,7 @@ class HelpRescueRuntime:
     def attach_transcript(self, mission_id: str, speaker: str, language: str, text: str) -> None:
         mission = self.get(mission_id)
         mission.transcript.append({"speaker": speaker, "language": language, "text": text})
+        self._persist(mission)
 
     async def prepare_location(self, mission: HelpMission) -> None:
         if mission.location.get("lat") is not None and mission.location.get("lng") is not None:
@@ -345,6 +398,8 @@ class HelpRescueRuntime:
                         custom_prompt=self.voice_prompt_for_provider(mission, provider),
                     )
                     mission.call_sids.append(call["call_sid"])
+            self._persist(mission)
+                    self._persist(mission)
                     status = await exotel_adapter.wait_for_terminal(call["call_sid"], timeout_seconds=180)
                 except Exception as exc:
                     logger.exception("Provider call failed provider=%s", provider.name)
