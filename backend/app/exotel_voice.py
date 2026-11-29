@@ -121,7 +121,8 @@ class ExotelVoiceAdapter:
                 mission_id = mission_id or params.get("mission_id")
                 if not mission_id and resolve_mission is not None:
                     mission_id = resolve_mission(call_sid, params)
-                logger.info("Exotel stream started call_sid=%s matched_mission=%s", call_sid, bool(mission_id))
+                logger.info("Exotel stream started call_sid=%s matched_mission=%s media_format=%s",
+                            call_sid, bool(mission_id), start.get("media_format"))
                 break
         if not mission_id:
             await websocket.close(code=1008, reason="unknown call")
@@ -186,10 +187,19 @@ class ExotelVoiceAdapter:
                 }
             }))
 
+            stats = {"in_frames": 0, "in_bytes": 0, "out_msgs": 0, "out_bytes": 0}
+
             async def exotel_to_gemini() -> None:
                 while True:
                     event = json.loads(await websocket.receive_text())
                     event_type = event.get("event")
+                    if event_type != "media":
+                        logger.info("Exotel event %s", event_type)
+                    else:
+                        stats["in_frames"] += 1
+                        stats["in_bytes"] += len(event.get("media", {}).get("payload", "")) * 3 // 4
+                        if stats["in_frames"] % 100 == 1:
+                            logger.info("call audio stats %s", stats)
 
                     if event_type == "media":
                         pcm8 = base64.b64decode(event["media"]["payload"])
@@ -212,10 +222,18 @@ class ExotelVoiceAdapter:
                 if stream_sid:
                     message["stream_sid"] = stream_sid
                 await websocket.send_text(json.dumps(message))
+                stats["out_msgs"] += 1
+                stats["out_bytes"] += len(pcm8)
 
             async def gemini_to_exotel() -> None:
                 async for raw in gemini:
                     message = json.loads(raw)
+                    content = message.get("serverContent", {})
+                    for key in ("inputTranscription", "outputTranscription"):
+                        if content.get(key, {}).get("text"):
+                            logger.info("gemini %s: %s", key, content[key]["text"])
+                    if content.get("interrupted") or content.get("turnComplete"):
+                        logger.info("gemini %s; stats %s", "interrupted" if content.get("interrupted") else "turnComplete", stats)
                     model_turn = message.get("serverContent", {}).get("modelTurn", {})
                     for part in model_turn.get("parts", []):
                         inline_data = part.get("inlineData")
