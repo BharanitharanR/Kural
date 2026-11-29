@@ -11,6 +11,7 @@ from .help_rescue import HelpRescueRuntime, demo_provider_phone
 from .exotel_voice import build_exotel_adapter
 from .live_token import mint_live_token
 from .mission_store import MissionStore
+from .simulated_calls import SimulatedCalls, simulate_calls
 from .planner import build_planner, new_request_id
 from .schemas import (
     AddMemberRequest,
@@ -45,7 +46,9 @@ help_rescue_runtime = HelpRescueRuntime(store=mission_store)
 human_api_runtime = HumanAPIMissionRuntime(store=mission_store)
 logging.basicConfig(level=logging.INFO)
 logger = logging.getLogger(__name__)
-if demo_provider_phone():
+if simulate_calls():
+    logger.warning("SIMULATED CALLS: help missions use a pretend phone line (set HELP_SIMULATE_CALLS=0 and Exotel keys for real calls)")
+elif demo_provider_phone():
     logger.warning("HELP DEMO MODE: every provider call/WhatsApp goes to HELP_DEMO_PROVIDER_PHONE (…%s), not real businesses",
                    demo_provider_phone()[-2:])
 
@@ -162,6 +165,25 @@ def _mission_response(mission) -> HumanAPIMissionResponse:
     )
 
 
+def _help_call_adapter():
+    """Real phone calls through Exotel, or the pretend line when calls are simulated (the docker-compose default,
+    or no Exotel account): the whole help flow then works on any laptop without phones."""
+    if simulate_calls():
+        return SimulatedCalls(help_rescue_runtime)
+    try:
+        return build_exotel_adapter(
+            api_key=settings.exotel_api_key,
+            api_token=settings.exotel_api_token,
+            account_sid=settings.exotel_account_sid,
+            exophone=settings.exotel_number,
+            public_base_url=settings.kural_public_url,
+            gemini_api_key=settings.gemini_api_key,
+            gemini_live_model=settings.gemini_live_model,
+        )
+    except ValueError as exc:
+        raise HTTPException(status_code=503, detail=str(exc)) from exc
+
+
 def _help_response(mission) -> HelpMissionResponse:
     return HelpMissionResponse(
         mission_id=mission.mission_id,
@@ -220,18 +242,7 @@ async def create_help_mission(payload: HelpMissionRequest) -> HelpMissionRespons
         location=payload.location.model_dump(exclude_none=True),
         locale=payload.locale,
     )
-    try:
-        adapter = build_exotel_adapter(
-            api_key=settings.exotel_api_key,
-            api_token=settings.exotel_api_token,
-            account_sid=settings.exotel_account_sid,
-            exophone=settings.exotel_number,
-            public_base_url=settings.kural_public_url,
-            gemini_api_key=settings.gemini_api_key,
-            gemini_live_model=settings.gemini_live_model,
-        )
-    except ValueError as exc:
-        raise HTTPException(status_code=503, detail=str(exc)) from exc
+    adapter = _help_call_adapter()
 
     import asyncio
     asyncio.create_task(help_rescue_runtime.run_help(mission.mission_id, adapter))
@@ -251,18 +262,7 @@ async def create_call_person_mission(payload: CallPersonRequest) -> CallPersonRe
         locale=payload.locale,
         session_id=payload.session_id,
     )
-    try:
-        adapter = build_exotel_adapter(
-            api_key=settings.exotel_api_key,
-            api_token=settings.exotel_api_token,
-            account_sid=settings.exotel_account_sid,
-            exophone=settings.exotel_number,
-            public_base_url=settings.kural_public_url,
-            gemini_api_key=settings.gemini_api_key,
-            gemini_live_model=settings.gemini_live_model,
-        )
-    except ValueError as exc:
-        raise HTTPException(status_code=503, detail=str(exc)) from exc
+    adapter = _help_call_adapter()
 
     import asyncio
     asyncio.create_task(help_rescue_runtime.run_call_person(mission.mission_id, adapter))
@@ -584,3 +584,19 @@ async def list_guardian_events(family_id: str) -> list[GuardianEventResponse]:
         ]
     except ValueError as exc:
         raise HTTPException(status_code=404, detail=str(exc)) from exc
+
+
+@app.get(f"{settings.api_prefix}/web-config")
+async def web_config() -> dict:
+    """What the browser version needs to know. No secrets: the user's own Gemini key stays in their browser."""
+    return {
+        "live_model": settings.gemini_live_model,
+        "simulated_calls": simulate_calls(),
+    }
+
+
+# Web Kural (browser version of the tablet app). Mounted last so every API route above wins.
+_WEB_DIR = __import__("pathlib").Path(__file__).resolve().parent.parent / "web"
+if _WEB_DIR.is_dir():
+    from fastapi.staticfiles import StaticFiles
+    app.mount("/", StaticFiles(directory=_WEB_DIR, html=True), name="web")

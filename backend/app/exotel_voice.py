@@ -210,7 +210,8 @@ class ExotelVoiceAdapter:
                     "turns": [{
                         "role": "user",
                         "parts": [{
-                            "text": "The call has just been answered. Greet the person now."
+                            "text": ("The call has just been answered. Greet the person now, in the language your "
+                                     "instructions say to start in, and follow those instructions.")
                         }],
                     }],
                     "turnComplete": True,
@@ -218,10 +219,18 @@ class ExotelVoiceAdapter:
             }))
 
             stats = {"in_frames": 0, "in_bytes": 0, "out_msgs": 0, "out_bytes": 0}
+            # Kural can't press "hang up", so the bridge ends the call itself once nobody has spoken for a while
+            # (after the goodbye) or the call has gone on too long.
+            import time as _time
+            call_started = _time.monotonic()
+            last_speech = {"at": _time.monotonic()}
 
             async def exotel_to_gemini() -> None:
                 while True:
-                    event = json.loads(await websocket.receive_text())
+                    try:
+                        event = json.loads(await websocket.receive_text())
+                    except Exception:  # Exotel hung up, or we did (hang-up after silence)
+                        return
                     event_type = event.get("event")
                     if event_type != "media":
                         logger.info("Exotel event %s", event_type)
@@ -265,6 +274,7 @@ class ExotelVoiceAdapter:
                     content = message.get("serverContent", {})
                     for key in ("inputTranscription", "outputTranscription"):
                         if content.get(key, {}).get("text"):
+                            last_speech["at"] = _time.monotonic()
                             text = content[key]["text"]
                             logger.info("gemini %s: %s", key, text)
                             if transcript_sink:
@@ -302,11 +312,34 @@ class ExotelVoiceAdapter:
                         tail += b"\x00" * ((320 - len(tail) % 320) % 320)
                         pacer.put(tail)
 
+            async def hang_up_when_done() -> None:
+                quiet_s = float(os.getenv("CALL_HANGUP_SILENCE_S", "20"))
+                max_s = float(os.getenv("CALL_MAX_SECONDS", "240"))
+                while True:
+                    await asyncio.sleep(1)
+                    now = _time.monotonic()
+                    reason = None
+                    if now - last_speech["at"] > quiet_s and pacer.idle():
+                        reason = f"no speech for {quiet_s:.0f}s"
+                    elif now - call_started > max_s:
+                        reason = f"call longer than {max_s:.0f}s"
+                    if reason:
+                        logger.info("hanging up: %s", reason)
+                        await websocket.close()
+                        return
+
             pacer_task = asyncio.create_task(pacer.run())
+            hangup_task = asyncio.create_task(hang_up_when_done())
             try:
-                await asyncio.gather(exotel_to_gemini(), gemini_to_exotel())
+                done, pending = await asyncio.wait(
+                    [asyncio.ensure_future(exotel_to_gemini()), asyncio.ensure_future(gemini_to_exotel()), hangup_task],
+                    return_when=asyncio.FIRST_COMPLETED,
+                )
+                for task in pending:
+                    task.cancel()
             finally:
                 pacer_task.cancel()
+                hangup_task.cancel()
         return mission_id
 
 
@@ -329,6 +362,10 @@ class AudioPacer:
 
     def put(self, chunk: bytes) -> None:
         self._queue.put_nowait(chunk)
+
+    def idle(self) -> bool:
+        """Nothing queued and everything sent has had time to play."""
+        return self._queue.empty() and self._clock() - self._start >= self._sent_s
 
     def clear(self) -> int:
         dropped = 0

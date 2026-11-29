@@ -1,0 +1,77 @@
+<!doctype html>
+<html lang="ta">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>KURAL</title>
+  <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'><text y='.9em' font-size='90'>🎤</text></svg>">
+  <link rel="stylesheet" href="styles.css">
+</head>
+<body>
+  <!-- Key screen: the user's own Gemini key. It is used only by this browser to talk to Google. -->
+  <section id="keyScreen" class="overlay">
+    <div class="keyCard">
+      <h1>KURAL</h1>
+      <p class="tagline">Tell me what you want. · என்ன வேணும்னு சொல்லுங்க.</p>
+      <label for="keyInput">Your Gemini API key</label>
+      <input id="keyInput" type="password" autocomplete="off" spellcheck="false" placeholder="AIza…">
+      <label class="check"><input id="rememberKey" type="checkbox"> Remember on this browser</label>
+      <p class="fine">The key stays in this browser and goes only to Google (Gemini Live). It is never sent to the
+        Kural server. Get one at <a href="https://aistudio.google.com/apikey" target="_blank" rel="noopener">aistudio.google.com/apikey</a>.</p>
+      <button id="startBtn" class="primary">🎤 Start Kural</button>
+      <p id="keyError" class="error" hidden></p>
+    </div>
+  </section>
+
+  <header>
+    <span class="brand">KURAL</span>
+    <nav>
+      <button class="link" data-panel="conversation">Conversation</button>
+      <button class="link" data-panel="people">People</button>
+      <button class="link" data-panel="settings">Settings</button>
+    </nav>
+  </header>
+
+  <main>
+    <p id="simBanner" class="banner" hidden>Phone calls are simulated on this server: no real phone will ring.</p>
+    <canvas id="wave" aria-label="Voice waveform" title="Tap to talk or stop"></canvas>
+    <p id="status" class="status">…</p>
+    <button id="muteBtn" class="outline">🔇 Mute</button>
+    <div id="missionCard" class="card" hidden></div>
+    <div id="confirmCard" class="card confirm" hidden></div>
+  </main>
+
+  <!-- Side panels: nothing to read on the home screen. -->
+  <aside id="conversation" class="panel" hidden>
+    <div class="panelHead"><h2>Conversation</h2><button class="link close">✕</button></div>
+    <div id="log" class="log"></div>
+    <form id="typeForm" class="typeRow">
+      <input id="typeInput" placeholder="Type here if you can't speak" autocomplete="off">
+      <button class="primary">RUN</button>
+    </form>
+  </aside>
+
+  <aside id="people" class="panel" hidden>
+    <div class="panelHead"><h2>People &amp; home</h2><button class="link close">✕</button></div>
+    <p class="fine">Set up by voice: “My son is Bharani, number 98765 43210” · “என் வீடு Madhapur, Hyderabad”.</p>
+    <ul id="peopleList"></ul>
+    <p id="homeLine"></p>
+  </aside>
+
+  <aside id="settings" class="panel" hidden>
+    <div class="panelHead"><h2>Settings</h2><button class="link close">✕</button></div>
+    <label>Language Kural starts in
+      <select id="langSelect">
+        <option value="ta-IN">தமிழ் (Tamil)</option>
+        <option value="hi-IN">हिन्दी (Hindi)</option>
+        <option value="en-IN">English (India)</option>
+      </select>
+    </label>
+    <label>Live model <input id="modelInput" spellcheck="false"></label>
+    <button id="forgetKey" class="outline">Forget my Gemini key</button>
+    <p class="fine">Server: <span id="serverInfo"></span></p>
+  </aside>
+
+  <script src="app.js"></script>
+</body>
+</html>

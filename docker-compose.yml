@@ -1,14 +1,39 @@
+# One command for judges:   docker compose up --build   then open http://localhost:8000
+# Web Kural asks for your own Gemini API key in the browser (it never reaches this server).
+# Phone calls are simulated unless you set HELP_SIMULATE_CALLS=0 and the EXOTEL_* keys in .env.
 services:
-  kural-api:
+  kural:
     build:
       context: ./backend
-    container_name: kural-api
+    container_name: kural
     ports:
-      - "8000:8000"
+      - "${KURAL_PORT:-8000}:8000"
     environment:
       APP_ENV: ${APP_ENV:-development}
       PLANNER_PROVIDER: ${PLANNER_PROVIDER:-auto}
+      # Optional on the server: used for /v1/plan and for summarising calls. The web app uses the key you type in.
       GEMINI_API_KEY: ${GEMINI_API_KEY:-}
       GEMINI_MODEL: ${GEMINI_MODEL:-gemini-3.8-flash}
       GEMINI_LIVE_MODEL: ${GEMINI_LIVE_MODEL:-gemini-3.8-live}
+      # Calls: simulated by default, so the whole help flow works with no phones and no Exotel account.
+      HELP_SIMULATE_CALLS: ${HELP_SIMULATE_CALLS:-1}
+      HELP_DEMO_PROVIDER_PHONE: ${HELP_DEMO_PROVIDER_PHONE:-}
+      EXOTEL_API_KEY: ${EXOTEL_API_KEY:-}
+      EXOTEL_API_TOKEN: ${EXOTEL_API_TOKEN:-}
+      EXOTEL_ACCOUNT_SID: ${EXOTEL_ACCOUNT_SID:-}
+      EXOTEL_NUMBER: ${EXOTEL_NUMBER:-}
+      EXOTEL_API_HOST: ${EXOTEL_API_HOST:-api.in.exotel.com}
+      KURAL_PUBLIC_URL: ${KURAL_PUBLIC_URL:-}
+      GOOGLE_PLACES_API_KEY: ${GOOGLE_PLACES_API_KEY:-}
+      KURAL_DB_PATH: /data/kural.db
+    volumes:
+      - kural-data:/data
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://localhost:8000/health')"]
+      interval: 15s
+      timeout: 5s
+      retries: 3
     restart: unless-stopped
+
+volumes:
+  kural-data:

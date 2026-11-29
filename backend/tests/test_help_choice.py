@@ -182,3 +182,94 @@ def test_done_message_quotes_the_shop_if_gemini_fails(monkeypatch):
     asyncio.run(rt.run_help(m.mission_id, TalkingExotel(rt, LINES)))
     assert m.result_summary.startswith("Far Fixers சொன்னது:")
     assert "₹500" in m.result_summary and "மணி நேரம்" in m.result_summary
+
+
+def test_rescue_mechanic_call_gets_its_own_instructions(monkeypatch):
+    """The bridge looks prompts up by mission: the mechanic must not be greeted as the stranded person."""
+    monkeypatch.setenv("HELP_DEMO_PROVIDER_PHONE", "+919800000009")
+    prompts_seen = []
+
+    class Places:
+        async def geocode(self, address):
+            return {"lat": 17.24, "lng": 78.43, "address": "Outer Ring Road, near Hyderabad airport"}
+
+        async def nearby(self, category, lat, lng, radius_m=5000):
+            return [ServiceProvider("m1", "Selvam Tyres", "+919800000009", "mechanic", lat, lng)]
+
+    class Exotel:
+        def __init__(self, rt):
+            self.rt = rt
+
+        async def start_call(self, mission_id, phone_number, custom_prompt=None):
+            prompts_seen.append(self.rt.get_voice_prompt(mission_id))  # what the bridge would use
+            return {"call_sid": f"s{len(prompts_seen)}", "status": "queued"}
+
+        async def wait_for_terminal(self, call_sid, timeout_seconds=60):
+            if call_sid == "s1":
+                m = next(iter(self.rt._person_missions.values()))
+                self.rt.attach_transcript(m.mission_id, "person", "", "I am on the ORR road near Hyderabad airport toll")
+            return "completed"
+
+    async def no_summary(prompt):
+        return "Selvam Tyres can come in 20 minutes."
+
+    rt = HelpRescueRuntime(places=Places(), summarize_text=no_summary)
+    m = rt.create_call_person("son", "Bharani", "+919800000001", "tyre puncture", "ta-IN")
+    asyncio.run(rt.run_call_person(m.mission_id, Exotel(rt)))
+    assert len(prompts_seen) == 2
+    assert "You are Kural calling Bharani" in prompts_seen[0]
+    assert "Never say you have already told anyone" in prompts_seen[0]
+    assert "calling Selvam Tyres" in prompts_seen[1] and "NOT talking to Bharani" in prompts_seen[1]
+    assert "Start in Tamil" in prompts_seen[1]
+
+
+def _rescue_runtime(understanding, called, geocoded):
+    class Places:
+        async def geocode(self, address):
+            geocoded.append(address)
+            return {"lat": 17.24, "lng": 78.43, "address": address}
+
+        async def nearby(self, category, lat, lng, radius_m=5000):
+            return [ServiceProvider("m1", "Selvam Tyres", "+919800000009", "mechanic", lat, lng)]
+
+    async def gemini(prompt):
+        return understanding if "ONLY a JSON object" in prompt else "Selvam Tyres can come in 20 minutes."
+
+    rt = HelpRescueRuntime(places=Places(), summarize_text=gemini)
+
+    class Exotel:
+        async def start_call(self, mission_id, phone_number, custom_prompt=None):
+            called.append(phone_number)
+            return {"call_sid": f"s{len(called)}", "status": "queued"}
+
+        async def wait_for_terminal(self, call_sid, timeout_seconds=60):
+            mission_id = next(iter(rt._person_missions))
+            if call_sid == "s1":
+                rt.attach_transcript(mission_id, "person", "", "Mechanic la venda, car fix aayiduchu, naan kelamburen.")
+            else:
+                rt.attach_transcript(mission_id, "person", "", "Twenty minutes la varen, 300 rupees.")
+            return "completed"
+
+    return rt, Exotel()
+
+
+def test_rescue_stops_when_person_no_longer_needs_help(monkeypatch):
+    monkeypatch.setenv("HELP_DEMO_PROVIDER_PHONE", "+919800000009")
+    called, geocoded = [], []
+    rt, ex = _rescue_runtime('```json\n{"needs_help": false, "location": "", "summary": "பரணி car சரியாயிடுச்சுன்னு சொன்னார்; mechanic தேவையில்ல."}\n```', called, geocoded)
+    m = rt.create_call_person("son", "Bharani", "+919800000001", "tyre puncture", "ta-IN")
+    asyncio.run(rt.run_call_person(m.mission_id, ex))
+    assert called == ["+919800000001"]          # only the son; no mechanic
+    assert m.status == "done" and "mechanic தேவையில்ல" in m.result_summary
+    assert geocoded == []
+
+
+def test_rescue_uses_a_clean_place_name_for_the_map(monkeypatch):
+    monkeypatch.setenv("HELP_DEMO_PROVIDER_PHONE", "+919800000009")
+    called, geocoded = [], []
+    rt, ex = _rescue_runtime('{"needs_help": true, "location": "ORR toll plaza, near Hyderabad airport", "summary": "x"}', called, geocoded)
+    m = rt.create_call_person("son", "Bharani", "+919800000001", "tyre puncture", "ta-IN")
+    asyncio.run(rt.run_call_person(m.mission_id, ex))
+    assert geocoded[0] == "ORR toll plaza, near Hyderabad airport"
+    assert called == ["+919800000001", "+919800000009"]
+    assert m.status == "done" and m.result_summary == "Selvam Tyres can come in 20 minutes."

@@ -82,15 +82,18 @@ class CallPersonMission:
     transcript: list[dict[str, str]] = field(default_factory=list)
     call_sids: list[str] = field(default_factory=list)
     location: dict[str, Any] = field(default_factory=dict)
+    # Instructions for the call being placed right now (the person first, then the mechanic). The telephony
+    # bridge looks prompts up by mission, so each call must set this before it starts.
+    active_prompt: str | None = None
     result_summary: str | None = None
     spoken_update: str | None = None
     created_at: str = field(default_factory=lambda: datetime.now(timezone.utc).isoformat())
     session_id: str | None = None
     persist_callback: Callable[[Any], None] | None = field(default=None, init=False, repr=False, compare=False)
 
-    def add_step(self, text: str) -> None:
+    def add_step(self, text: str, spoken: str | None = None) -> None:
         self.steps.append({"at": datetime.now(timezone.utc).isoformat(), "text": text})
-        self.spoken_update = text
+        self.spoken_update = spoken or text
         if self.persist_callback:
             self.persist_callback(self)
 
@@ -274,6 +277,31 @@ class HelpRescueRuntime:
         self.adiyan = adiyan or AdiyanWhatsAppAdapter()
         # async (prompt) -> str; Gemini by default. Tests pass a fake.
         self.summarize_text = summarize_text or gemini_text
+
+    async def understand_person_call(self, mission) -> dict[str, Any] | None:
+        """Ask Gemini what the stranded person actually said: do they still need help, and where are they (as a
+        place a map search can find). None if Gemini is unavailable; the caller then falls back to the old rules."""
+        said = " ".join(t.get("text", "").strip() for t in mission.transcript if t.get("speaker") != "kural").strip()
+        if not said:
+            return None
+        lang = _LANGUAGE_NAMES.get((mission.locale or "").lower()[:2], "Hindi")
+        prompt = (
+            f"Kural phoned {mission.name} (the user's {mission.relationship}) because: {mission.goal}.\n"
+            f"What {mission.name} said on the call (speech-to-text, may mix Tamil/Hindi/English): {said}\n\n"
+            "Reply with ONLY a JSON object, no code fences:\n"
+            '{"needs_help": true or false (false if they said the problem is solved, they don\'t need a mechanic, or '
+            'they are fine), "location": "where they are, as a short place a map search can find, in English, e.g. '
+            '\'Outer Ring Road toll plaza, near Rajiv Gandhi International Airport, Hyderabad\' (empty if unknown)", '
+            f'"summary": "one short sentence in {lang} telling the family what {mission.name} said"}}'
+        )
+        try:
+            raw = (await self.summarize_text(prompt) or "").strip()
+            raw = raw.removeprefix("```json").removeprefix("```").removesuffix("```").strip()
+            data = json.loads(raw[raw.find("{"): raw.rfind("}") + 1])
+            return data if isinstance(data, dict) else None
+        except Exception as exc:
+            logger.warning("Could not understand the person call (%s); using location rules", type(exc).__name__)
+            return None
 
     async def summarize_provider_call(self, mission, provider_name: str, start: int, what: str) -> str:
         """One short sentence, in the user's language, of what the provider actually said on the call
@@ -533,12 +561,17 @@ class HelpRescueRuntime:
             "First understand the problem. Then ask for their location using landmarks, "
             "road/highway name, nearby town, direction of travel, and any other useful clues. "
             "Repeat the location back for confirmation. Do not invent a location. "
+            "Once you have the location, tell them Kural will now look for a mechanic near them and call one, "
+            "then end the call. Never say you have already told anyone, arranged help, or that someone is coming: "
+            "none of that has happened yet. "
             "Keep the conversation calm, short, and natural. "
             + language_rule(mission.locale)
         )
 
     def get_voice_prompt(self, mission_id: str) -> str:
         mission = self.get(mission_id)
+        if getattr(mission, "active_prompt", None):
+            return mission.active_prompt
         if isinstance(mission, HelpMission):
             provider = mission.providers[mission.current_provider_index]
             return self.voice_prompt_for_provider(mission, provider)
@@ -640,10 +673,11 @@ class HelpRescueRuntime:
         mission = self._person_missions[mission_id]
         try:
             mission.add_step(f"Calling {mission.name}.")
+            mission.active_prompt = self.voice_prompt_for_person(mission)
             call = await exotel_adapter.start_call(
                 mission.mission_id,
                 mission.phone,
-                custom_prompt=self.voice_prompt_for_person(mission),
+                custom_prompt=mission.active_prompt,
             )
             mission.call_sids.append(call["call_sid"])
             mission.add_step(f"Call started with {mission.name}.")
@@ -658,6 +692,18 @@ class HelpRescueRuntime:
             mission.add_step("Call completed. Extracting the location described by the caller.")
             location = self.get_call_person_location(mission.mission_id)
             mission.location = location
+
+            # Understand the call before acting: they may no longer need help, and their words are rarely a
+            # searchable address ("I already told you, near the toll on the ORR…").
+            understood = await self.understand_person_call(mission)
+            if understood and understood.get("needs_help") is False:
+                summary = understood.get("summary") or f"{mission.name} said no help is needed."
+                mission.status = "done"
+                mission.result_summary = summary
+                mission.add_step(f"{mission.name} does not need help: {summary}", spoken=summary)
+                return
+            if understood and understood.get("location"):
+                location["description"] = understood["location"]
 
             description = location.get("description") or location.get("raw_description")
             if not description:
@@ -692,17 +738,21 @@ class HelpRescueRuntime:
                 mission.status = "calling"
                 mission.add_step(f"Calling {provider.name} near the caller.")
                 transcript_start = len(mission.transcript)
+                # This call is to the mechanic, not to the family member: give it its own instructions.
+                mission.active_prompt = (
+                    f"You are Kural, an AI assistant, calling {provider.name}, a mechanic / tyre shop. You are NOT "
+                    f"talking to {mission.name}; you are calling on behalf of {mission.name}'s family. "
+                    f"{mission.name} is stranded near {geo.get('address', description)} ({mission.goal}). "
+                    f"In {mission.name}'s own words: \"{description}\". "
+                    "Explain this, then ask whether they can reach that spot, how soon, and the charge. "
+                    "Do not confirm payment or booking. Keep it short and end politely. "
+                    + language_rule(mission.locale)
+                )
                 try:
                     call = await exotel_adapter.start_call(
                         mission.mission_id,
                         provider.phone,
-                        custom_prompt=(
-                            f"You are Kural calling {provider.name}. A family member is stranded at "
-                            f"{geo.get('address', description)} with a tyre puncture. "
-                            "Ask if you can reach them, ETA, and visit/service charge. "
-                            "You are an AI assistant. Do not confirm payment or booking without approval. "
-                            + language_rule(mission.locale)
-                        ),
+                        custom_prompt=mission.active_prompt,
                     )
                     status = await exotel_adapter.wait_for_terminal(call["call_sid"], timeout_seconds=180)
                 except Exception:
@@ -925,7 +975,9 @@ def demo_provider_phone() -> str | None:
     """HELP_DEMO_PROVIDER_PHONE (E.164): when set, every provider is phoned/messaged at this number instead."""
     raw = (os.getenv("HELP_DEMO_PROVIDER_PHONE") or "").strip()
     if not raw:
-        return None
+        from .simulated_calls import simulate_calls
+        # Simulated calls ring nobody, but use the same safe path: demo shops fill the shortlist, one call each.
+        return "+910000000000" if simulate_calls() else None
     phone = _normalize_phone(raw)
     return "+91" + phone if len(phone) == 10 and phone[0] in "6789" else phone
 
