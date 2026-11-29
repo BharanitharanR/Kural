@@ -85,30 +85,49 @@ footer{border-top:1px solid var(--line);padding:28px 0 45px;color:#666;font-size
 </div></section>
 <section id="demo">
 <div class="wrap">
-<div class="eyebrow2">Kural Scenario Studio</div>
-<h2>Don't configure the pipeline. <span class="warm">Tell Kural what you want to test.</span></h2>
-<p class="lead">Voice is the only interface. Kural listens to the scenario, discovers the persona, asks only for what is missing, and builds the pipeline live.</p>
-<div class="voice-studio" id="voiceStudio">
-<div class="studio-head"><span><i class="studio-dot"></i>KURAL SCENARIO AGENT</span><span id="studioState">READY</span></div>
-<div class="studio-main" id="studioMain">
-<div class="studio-orb"><div class="studio-wave"><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i></div></div>
-<div class="studio-state" id="studioPrompt">Tap anywhere here to begin.</div>
-<div class="studio-hint" id="studioHint">No forms. No menus. No buttons. Just describe what you want Kural to test.</div>
-</div>
-<div class="studio-body">
-<div class="studio-transcript" id="studioTranscript"></div>
-<div class="studio-pipeline">
-<div class="studio-label">LIVE PIPELINE</div>
-<div id="personaBadge" class="persona">Waiting for your scenario</div>
-<h3 id="pipelineTitle">Your pipeline will appear here.</h3>
-<p id="pipelineGoal">Kural will turn your conversation into a structured mission.</p>
-<div id="pipelineSteps"></div>
-<div class="studio-meta"><div><span>CAPABILITIES</span><strong id="pipelineCaps">Voice</strong></div><div><span>SUCCESS</span><strong id="pipelineSuccess">Waiting</strong></div></div>
-</div>
+<div class="eyebrow2">Kural on Android</div>
+<h2>Just <span class="warm">talk to Kural.</span></h2>
+<p class="lead">No forms. No menus. No pipeline builder. The phone is the interface. Kural listens, talks naturally, works in the background, and surfaces what it has done.</p>
+<div class="kural-phone-demo">
+  <div class="phone-column">
+    <div class="phone-caption">Son's mobile phone with Kural installed</div>
+    <div class="android-phone">
+      <div class="android-screen">
+        <div class="android-camera"></div>
+        <div class="android-status"><span>10:24</span><span class="icons">⌁ ◔ ▮ 96%</span></div>
+        <div class="kural-phone-app">
+          <div class="kural-phone-top">
+            <div class="kural-brand">Kural<b>OS</b></div>
+            <div class="kural-live"><i></i>Live</div>
+          </div>
+          <div id="kuralNotification" class="kural-notification hidden">
+            <div class="kural-notification-head"><span id="notificationTitle">Kural · Update</span><span id="notificationTime">now</span></div>
+            <div id="notificationBody" class="kural-notification-body"></div>
+          </div>
+          <div id="phoneActivity" class="kural-activity"></div>
+          <div class="kural-phone-listening">
+            <div class="phone-orb"><div class="phone-wave"><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i></div></div>
+            <div id="phoneState" class="phone-state">Tap the phone to talk</div>
+            <div class="phone-hint">Kural listens and responds naturally</div>
+          </div>
+          <div class="android-nav"><span>‹</span><span>○</span><span>□</span></div>
+        </div>
+      </div>
+    </div>
+  </div>
+  <div class="kural-conversation">
+    <div class="kural-conversation-head">
+      <div><h3>Kural · Live conversation</h3><small id="conversationStatus">Ready</small></div>
+      <div class="kural-live"><i></i>Voice</div>
+    </div>
+    <div id="liveConversation" class="kural-conversation-body">
+      <div class="live-turn kural"><div class="who">Kural</div>I'm ready. Tell me what you need, naturally.</div>
+    </div>
+    <div class="kural-conversation-foot"><span>Voice-first interaction</span><span class="activity-live" id="activityStatus">Waiting</span></div>
+  </div>
 </div>
 </div>
 </section>
-
 <section id="architecture"><div class="wrap"><div class="eyebrow2">Under the hood</div><h2>An OS for intent, relationships and follow-through.</h2><p class="lead">AI interprets intent. Policy decides what is allowed. Capabilities execute. Missions persist. Verification closes the loop.</p>
 <div class="principles"><div class="principle"><h3>Intent</h3><p>Natural language becomes structured intent instead of menus and forms.</p></div><div class="principle"><h3>Relationships</h3><p>Kural understands family, providers, contacts and trusted escalation paths.</p></div><div class="principle"><h3>Human API</h3><p>Phone calls and conversations become capabilities for services without software APIs.</p></div><div class="principle"><h3>Policy</h3><p>Consequential actions can require approval. Kural doesn't quietly spend or book.</p></div><div class="principle"><h3>Memory</h3><p>Operational missions retain state while long-term conversational context can persist.</p></div><div class="principle"><h3>Verification</h3><p>The mission isn't complete because an action was attempted. Kural checks the outcome.</p></div></div></div></section>
 <section class="final" id="vision"><div class="wrap"><div class="eyebrow2">The vision</div><h2>The phone should not make people learn its interface.</h2><p>The OS should learn how people want to communicate with the world.</p><div class="cta"><div class="eyebrow2">Kural OS</div><h2>The communication reimagined for New India.</h2><p>You speak what you want. Kural figures out who, what, how, and follows through.</p><div class="buttons" style="margin-bottom:0"><a class="btn primary" href="#top">Back to Kural ↑</a></div></div></div></section>
