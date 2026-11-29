@@ -17,6 +17,8 @@ import httpx
 logger = logging.getLogger(__name__)
 
 TERMINAL_CALL_STATUSES = {"completed", "failed", "busy", "no-answer"}
+# How long a job waits for a call to end: longer than Exotel's 300 s TimeLimit, since Kural never hangs up itself.
+CALL_WAIT_S = int(os.getenv("CALL_WAIT_SECONDS", "330"))
 SERVICE_QUERIES = {
     "electrician": '["craft"="electrician"]',
     "plumber": '["craft"="plumber"]',
@@ -715,7 +717,7 @@ class HelpRescueRuntime:
                     )
                     mission.call_sids.append(call["call_sid"])
                     self._persist(mission)
-                    status = await exotel_adapter.wait_for_terminal(call["call_sid"], timeout_seconds=180)
+                    status = await exotel_adapter.wait_for_terminal(call["call_sid"], timeout_seconds=CALL_WAIT_S)
                 except Exception as exc:
                     logger.exception("Provider call failed provider=%s", provider.name)
                     status = "failed"
@@ -810,7 +812,7 @@ class HelpRescueRuntime:
             )
             mission.call_sids.append(call["call_sid"])
             mission.add_step(f"Call started with {mission.name}.")
-            status = await exotel_adapter.wait_for_terminal(call["call_sid"], timeout_seconds=180)
+            status = await exotel_adapter.wait_for_terminal(call["call_sid"], timeout_seconds=CALL_WAIT_S)
             if status != "completed":
                 mission.status = "failed"
                 mission.result_summary = f"Could not complete the call to {mission.name}."
@@ -892,7 +894,7 @@ class HelpRescueRuntime:
                         provider.phone,
                         custom_prompt=mission.active_prompt,
                     )
-                    status = await exotel_adapter.wait_for_terminal(call["call_sid"], timeout_seconds=180)
+                    status = await exotel_adapter.wait_for_terminal(call["call_sid"], timeout_seconds=CALL_WAIT_S)
                 except Exception:
                     status = "failed"
 
