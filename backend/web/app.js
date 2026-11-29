@@ -431,6 +431,10 @@ async function startScenario(id) {
   if (!scenario) return;
   disconnect();                                   // fresh session with this scenario's instructions
   muted = false; store.set("muted", false);
+  if (!hasLiveCredentials()) {
+    status("Scenario loaded. Use the no-key mission panel below, or add a Gemini key in Settings for live conversation.");
+    return;
+  }
   await connect(scenario.greeting);
 }
 
@@ -504,6 +508,17 @@ let pending = null;            // { calls, request } while waiting for the user'
 let heardDuringConfirm = false;
 let mission = null, missionTimer = null, missionTitle = "", lastSpoken = null;
 let config = { live_model: "gemini-3.8-live", simulated_calls: false };
+let demoRecognition = null;
+let demoMissionState = null;
+
+function hasLiveCredentials() { return !!(geminiKey() || config.server_key); }
+function updateDemoModeNotice() {
+  const note = $("demoModeNote");
+  if (!note) return;
+  note.textContent = hasLiveCredentials()
+    ? "Live Gemini voice is available. The sample mission buttons below remain clearly labelled simulations."
+    : "No API key is configured. Explore Kural with illustrative demo data; no real calls, bookings, orders, provider searches or payments occur.";
+}
 
 // ---------- conversation log ----------
 function log(who, text) {
@@ -617,10 +632,192 @@ async function recallMemory() {
   } catch { remembered = []; }
 }
 
+
+// ---------- no-key hackathon demo ----------
+function demoEscape(value) {
+  return String(value ?? "").replace(/[&<>"']/g, (ch) => ({
+    "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;"
+  }[ch]));
+}
+
+function buildDemoMission(text) {
+  const q = text.toLowerCase();
+  if (/\b(cab|taxi|uber|ola|airport|ride)\b/.test(q)) return {
+    title: "Cab booking",
+    summary: "Kural has understood that you need a ride. The destination and final booking would be confirmed with you.",
+    steps: ["Travel intent captured", "Sample mobility options prepared", "Fare and arrival time compared", "Your approval is required before booking"],
+    options: ["Sample cab A · 6 min away · ₹220 (illustrative)", "Sample cab B · 9 min away · ₹185 (illustrative)"],
+    approval: "Review the cab option and confirm the ride"
+  };
+  if (/\b(food|hungry|order|dinner|lunch|breakfast|meal|restaurant)\b/.test(q)) return {
+    title: "Food discovery and order",
+    summary: "Kural has understood that you want food. In a live setup it would use your location and preferences to find suitable options.",
+    steps: ["Food request captured", "Sample kitchens and menus prepared", "Delivery estimates and totals compared", "Your approval is required before ordering"],
+    options: ["Sample kitchen A · 30–35 min · ₹180 (illustrative)", "Sample kitchen B · 25–30 min · ₹220 (illustrative)"],
+    approval: "Review the food option and confirm the order"
+  };
+  if (/\b(parking|park|car space|parking spot)\b/.test(q)) return {
+    title: "Parking discovery",
+    summary: "Kural has understood that you need parking. A live mission would check nearby facilities and current availability.",
+    steps: ["Parking intent captured", "Sample parking locations prepared", "Walking distance and hourly rate compared", "You choose before navigating or reserving"],
+    options: ["Sample lot A · 4 min walk · ₹40/hour (illustrative)", "Sample lot B · 7 min walk · ₹30/hour (illustrative)"],
+    approval: "Choose a parking option"
+  };
+  if (/\b(mechanic|bike|scooter|puncture|repair|electrician|plumber|pharmacy)\b/.test(q)) return {
+    title: "Local service discovery",
+    summary: "Kural has understood that you need a nearby service provider. Human API can connect to a business even when it has no software API.",
+    steps: ["Service request captured", "A live mission would discover nearby providers", "Kural would call and collect availability and quotes", "Your approval is required before booking"],
+    options: ["Sample service partner A · visit today · quote not verified", "Sample service partner B · availability not verified"],
+    approval: "Review the sample provider options"
+  };
+  if (/\b(amma|mom|mother|check on|family|son|stranded|find my)\b/.test(q)) return {
+    title: "Family communication mission",
+    summary: "Kural has understood that you want to reach or check on someone. A live mission could call, retry and escalate according to your instructions.",
+    steps: ["Relationship and intent identified", "Preferred contact route would be resolved", "Kural would request permission before calling", "A live call and any retry/escalation would be tracked"],
+    options: [],
+    approval: "This keyless demo does not place family calls."
+  };
+  return {
+    title: "Intent captured",
+    summary: "Kural starts with what you want done, not which app you need to open. This request needs live AI or a more specific instruction to plan further.",
+    steps: ["Your request was captured", "Choose a sample mission above or configure Gemini for live interpretation"],
+    options: [],
+    approval: "No external action was taken."
+  };
+}
+
+function renderDemoMission(mission) {
+  const el = $("demoMission");
+  if (!el || !mission) return;
+  const options = mission.options.length
+    ? '<div class="demoOptions"><h4>Illustrative options</h4>' + mission.options.map((o) => '<div class="demoOption">' + demoEscape(o) + '</div>').join("") + '</div>'
+    : "";
+  const actions = mission.options.length
+    ? '<div class="demoActions"><button id="demoApprove" class="primary" type="button">Simulate approval</button><button id="demoCancel" class="outline" type="button">Cancel mission</button></div>'
+    : '<div class="demoActions"><button id="demoDismiss" class="outline" type="button">Close</button></div>';
+  el.hidden = false;
+  el.innerHTML = '<div class="demoMissionTop"><span class="demoPill">KEYLESS DEMO · SIMULATED</span><span class="demoState">' + demoEscape(mission.state || "Ready for review") + '</span></div>' +
+    '<h2>' + demoEscape(mission.title) + '</h2><p class="demoSummary">' + demoEscape(mission.summary) + '</p>' +
+    '<ol class="demoSteps">' + mission.steps.map((step) => '<li>' + demoEscape(step) + '</li>').join("") + '</ol>' +
+    options +
+    '<p class="demoDisclosure">' + demoEscape(mission.disclosure || "Illustrative data only. No live provider was contacted and no booking, order, payment or phone call was made.") + '</p>' +
+    actions;
+
+  $("demoApprove")?.addEventListener("click", () => {
+    mission.state = "Demo approval recorded";
+    mission.summary = "Your approval was captured in the simulation. No booking, order, payment or call was made.";
+    mission.steps = mission.steps.concat(["Demo approval captured; no external action executed"]);
+    mission.options = [];
+    mission.disclosure = "Simulation only. No external action was executed.";
+    renderDemoMission(mission);
+    log("kural", "Your demo approval was recorded. No real booking, order, payment or call was made.");
+    status("Demo approval recorded · no external action taken.");
+  });
+  $("demoCancel")?.addEventListener("click", () => {
+    mission.state = "Cancelled in demo";
+    mission.summary = "The simulated mission was cancelled. Nothing was booked, ordered, paid for or called.";
+    mission.options = [];
+    renderDemoMission(mission);
+    status("Demo mission cancelled.");
+  });
+  $("demoDismiss")?.addEventListener("click", () => { el.hidden = true; });
+}
+
+function runDemoIntent(text) {
+  const request = String(text || "").trim();
+  if (!request) return;
+  log("user", request);
+  const mission = buildDemoMission(request);
+  mission.request = request;
+  mission.state = "Ready for review";
+  mission.disclosure = "Keyless simulation with illustrative sample data. No real provider was searched or contacted, and no booking, order, payment or phone call was made.";
+  demoMissionState = mission;
+  renderDemoMission(mission);
+  log("kural", mission.summary + " " + mission.approval);
+  status("Keyless demo mission ready · simulated only.");
+  $("demoMission").scrollIntoView({ behavior: "smooth", block: "nearest" });
+}
+
+function stopDemoVoice() {
+  const active = demoRecognition;
+  demoRecognition = null;
+  if (active) { try { active.stop(); } catch {} }
+  if (state === "LISTENING") setState("OFF");
+}
+
+function startDemoVoice() {
+  const Speech = window.SpeechRecognition || window.webkitSpeechRecognition;
+  if (!Speech) {
+    status("Keyless demo is ready. This browser does not provide speech recognition; type a request below.");
+    $("demoInput")?.focus();
+    return;
+  }
+  if (demoRecognition) { stopDemoVoice(); return; }
+  const recognition = new Speech();
+  let received = false;
+  recognition.lang = locale();
+  recognition.interimResults = false;
+  recognition.maxAlternatives = 1;
+  recognition.onresult = (event) => {
+    const transcript = event.results?.[0]?.[0]?.transcript || "";
+    if (!transcript.trim()) return;
+    received = true;
+    demoRecognition = null;
+    state = "OFF";
+    try { recognition.stop(); } catch {}
+    runDemoIntent(transcript);
+  };
+  recognition.onerror = (event) => {
+    if (demoRecognition !== recognition) return;
+    demoRecognition = null;
+    setState("OFF");
+    status(event.error === "not-allowed"
+      ? "Microphone permission was denied. Type a request below or allow microphone access."
+      : "Voice capture is unavailable. Type a request below to continue.");
+  };
+  recognition.onend = () => {
+    if (demoRecognition !== recognition) return;
+    demoRecognition = null;
+    setState("OFF");
+    if (!received) status("No speech captured. Tap the waveform to try again or type a request below.");
+  };
+  try {
+    demoRecognition = recognition;
+    state = "LISTENING";
+    status("Listening · browser speech recognition · keyless demo");
+    recognition.start();
+  } catch {
+    demoRecognition = null;
+    setState("OFF");
+    status("Could not start voice capture. Type a request below to continue.");
+  }
+}
+
+async function submitIntent(text) {
+  const request = String(text || "").trim();
+  if (!request) return;
+  if (!hasLiveCredentials()) { runDemoIntent(request); return; }
+  log("user", request);
+  if (pending) {
+    const decision = interpretYesNo(request);
+    if (decision !== "UNCLEAR") { answer(decision === "YES"); return; }
+  }
+  if (state === "OFF") await connect();
+  const wait = () => new Promise((resolve) => {
+    const timer = setInterval(() => {
+      if (state === "LISTENING") { clearInterval(timer); resolve(); }
+    }, 100);
+    setTimeout(() => { clearInterval(timer); resolve(); }, 8000);
+  });
+  await wait();
+  if (state === "LISTENING" && ws) send({ realtimeInput: { text: request } });
+  else status("Live voice did not connect. Configure a Gemini key in Settings or use the keyless sample missions.");
+}
+
 async function connect(greeting) {
   if (state !== "OFF" || muted) return;
   const key = geminiKey();
-  if (!key && !config.server_key) { showKeyScreen(); return; }
+  if (!key && !config.server_key) { startDemoVoice(); return; }
   setState("CONNECTING");
   let liveUrl = `${LIVE_URL}?key=${encodeURIComponent(key || "")}`, liveModel = store.get("model", config.live_model);
   if (!key) {
@@ -952,7 +1149,7 @@ function setState(s) {
 }
 function setMuted(m) {
   muted = m; store.set("muted", m);
-  if (m) { setTimeout(() => { disconnect(); stopMic(); setState("OFF"); }, ws ? 2500 : 0); }
+  if (m) { stopDemoVoice(); setTimeout(() => { disconnect(); stopMic(); setState("OFF"); }, ws ? 2500 : 0); }
   else connect("Kural was just unmuted. Say in one short, warm sentence that you are listening.");
   setState(state);
 }
@@ -996,41 +1193,71 @@ function draw(t) {
 requestAnimationFrame(draw);
 
 // ---------- wiring ----------
-function showKeyScreen(msg) { $("keyScreen").hidden = false; if (msg) { $("keyError").textContent = msg; $("keyError").hidden = false; } }
+function showKeyScreen(msg) {
+  $("keyScreen").hidden = false;
+  $("keyError").hidden = !msg;
+  if (msg) $("keyError").textContent = msg;
+}
+function closeKeyScreen() { $("keyScreen").hidden = true; }
 
+$("openKeySettings").addEventListener("click", () => showKeyScreen());
+$("continueDemo").addEventListener("click", () => {
+  closeKeyScreen();
+  updateDemoModeNotice();
+  status("Keyless demo ready. Type a request or tap the waveform to speak.");
+  $("demoInput")?.focus();
+});
 $("startBtn").addEventListener("click", async () => {
   const key = $("keyInput").value.trim() || geminiKey();
-  if (!key && !config.server_key) { showKeyScreen("Paste your Gemini API key first."); return; }
+  if (!key && !config.server_key) { showKeyScreen("Add a Gemini key for live voice, or continue without a key."); return; }
   if (key) { sessionStorage.setItem("kural.key", key); if ($("rememberKey").checked) localStorage.setItem("kural.key", key); }
   $("keyInput").value = "";
-  $("keyScreen").hidden = true;
+  closeKeyScreen();
   muted = false; store.set("muted", false);
-  if (config.public || !key) {             // shared link: straight into a free conversation with Kural
-    $("scenarioSelect").value = "free"; startScenario("free");
-  } else {
-    status("Pick a scenario above to begin");
-    $("scenarioSelect").focus();
-  }
+  updateDemoModeNotice();
+  await connect();
 });
 $("scenarioSelect").addEventListener("change", (e) => startScenario(e.target.value));
-wave.addEventListener("click", () => { if (muted) setMuted(false); else if (state === "OFF") connect(); else disconnect(); });
+wave.addEventListener("click", () => {
+  if (muted) setMuted(false);
+  else if (demoRecognition) stopDemoVoice();
+  else if (state === "OFF") connect();
+  else disconnect();
+});
+$("demoSpeak")?.addEventListener("click", () => connect());
 $("muteBtn").addEventListener("click", () => setMuted(!muted));
 document.querySelectorAll("[data-panel]").forEach((b) => b.addEventListener("click", () => {
   document.querySelectorAll(".panel").forEach((p) => p.hidden = p.id !== b.dataset.panel || !p.hidden);
 }));
 document.querySelectorAll(".panel .close").forEach((b) => b.addEventListener("click", () => b.closest(".panel").hidden = true));
 $("typeForm").addEventListener("submit", async (e) => {
-  e.preventDefault(); const t = $("typeInput").value.trim(); if (!t) return; $("typeInput").value = "";
-  log("user", t);
-  if (pending) { const a = interpretYesNo(t); if (a !== "UNCLEAR") { answer(a === "YES"); return; } }
-  if (state === "OFF") { await connect(); }
-  const wait = () => new Promise((r) => { const i = setInterval(() => { if (state === "LISTENING") { clearInterval(i); r(); } }, 100); setTimeout(() => { clearInterval(i); r(); }, 8000); });
-  await wait(); send({ realtimeInput: { text: t } });
+  e.preventDefault();
+  const text = $("typeInput").value.trim();
+  if (!text) return;
+  $("typeInput").value = "";
+  await submitIntent(text);
+});
+$("demoForm").addEventListener("submit", async (e) => {
+  e.preventDefault();
+  const text = $("demoInput").value.trim();
+  if (!text) return;
+  $("demoInput").value = "";
+  await submitIntent(text);
+});
+document.querySelectorAll("[data-demo-intent]").forEach((button) => {
+  button.addEventListener("click", () => runDemoIntent(button.dataset.demoIntent));
 });
 $("langSelect").value = locale();
 $("langSelect").addEventListener("change", (e) => store.set("locale", e.target.value));
 $("modelInput").addEventListener("change", (e) => store.set("model", e.target.value.trim() || config.live_model));
-$("forgetKey").addEventListener("click", () => { sessionStorage.removeItem("kural.key"); localStorage.removeItem("kural.key"); disconnect(); showKeyScreen("Key forgotten."); });
+$("forgetKey").addEventListener("click", () => {
+  sessionStorage.removeItem("kural.key");
+  localStorage.removeItem("kural.key");
+  disconnect();
+  closeKeyScreen();
+  updateDemoModeNotice();
+  status("Gemini key forgotten. Kural remains available in keyless demo mode.");
+});
 
 // Close the session after a quiet while; a tap on the wave reopens it.
 idleTimer = setInterval(() => { if (state === "LISTENING" && !pending && !kuralSpeaking() && Date.now() - lastActivity > IDLE_MS) disconnect(); }, 5000);
@@ -1043,14 +1270,17 @@ idleTimer = setInterval(() => { if (state === "LISTENING" && !pending && !kuralS
   $("modelInput").value = store.get("model", config.live_model);
   $("serverInfo").textContent = location.origin + (config.simulated_calls ? " · simulated calls" : " · real calls (Exotel)");
   renderPeople(); setState("OFF");
-  // Browsers only allow the mic and sound after a tap, so Kural always starts from this button.
-  if (geminiKey()) { $("keyInput").placeholder = "Saved key will be used (or paste a new one)"; $("rememberKey").checked = true; }
-  else if (config.server_key) {
-    // Kural shares its own key (as one-use Live tokens), so visitors can just press Start.
-    $("keyLabel").textContent = "Your Gemini API key (optional)";
-    $("keyInput").placeholder = "Leave empty to try Kural with the demo key";
-    $("keyFine").textContent = "No key needed: press Start and talk to Kural. Calls on this page are simulated. If you paste your own key, it stays in this browser and goes only to Google.";
+  // The home screen is always usable without credentials. Only live voice needs Gemini.
+  if (geminiKey()) {
+    $("keyInput").placeholder = "Saved key will be used (or paste a new one)";
+    $("rememberKey").checked = true;
   }
+  if (config.server_key) {
+    $("keyLabel").textContent = "Your Gemini API key (optional)";
+    $("keyInput").placeholder = "Leave empty to use the server one-use token";
+  }
+  updateDemoModeNotice();
+  if (!hasLiveCredentials()) status("No-key demo ready. Type a request, choose a sample mission, or tap the waveform for browser voice capture.");
 })();
 
 // The demo's sample prescription (fictional doctor and patient), shared with one click.
