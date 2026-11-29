@@ -210,6 +210,7 @@ async def create_help_mission(payload: HelpMissionRequest) -> HelpMissionRespons
     mission = help_rescue_runtime.create_help(
         problem=payload.problem,
         category=payload.category.value,
+        session_id=payload.session_id,
         location=payload.location.model_dump(exclude_none=True),
         locale=payload.locale,
     )
@@ -242,6 +243,7 @@ async def create_call_person_mission(payload: CallPersonRequest) -> CallPersonRe
         phone=payload.phone,
         goal=payload.goal,
         locale=payload.locale,
+        session_id=payload.session_id,
     )
     try:
         adapter = build_exotel_adapter(
@@ -293,7 +295,7 @@ async def get_help_rescue_mission_detail(mission_id: str) -> HelpMissionDetailRe
 async def create_mock_human_api_mission(
     payload: HumanAPIMissionRequest,
 ) -> HumanAPIMissionResponse:
-    mission = human_api_runtime.create(payload.goal)
+    mission = human_api_runtime.create(payload.goal, session_id=payload.session_id)
     logger.info("Created Human API mission=%s", mission.mission_id)
     mission = await human_api_runtime.run_mock_call(mission.mission_id)
     logger.info(
@@ -327,6 +329,7 @@ async def create_real_human_api_call(
         mission.status = "CONTACTING_PROVIDER"
         call = await adapter.start_call(mission.mission_id, payload.phone_number)
         mission.result = {"call_sid": call["call_sid"], "call_status": call["status"]}
+        human_api_runtime._persist(mission)
         logger.info(
             "Started real Human API call mission=%s call_sid=%s target=%s",
             mission.mission_id,
@@ -433,6 +436,7 @@ async def approve_human_api_mission(
         mission = human_api_runtime.get(mission_id)
         if not payload.approved:
             mission.status = "CANCELLED"
+            human_api_runtime._persist(mission)
             return _mission_response(mission)
         mission = await human_api_runtime.approve(mission_id)
         logger.info("Human API mission=%s approved and committed", mission_id)
