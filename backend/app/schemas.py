@@ -64,6 +64,27 @@ class CapabilityListResponse(BaseModel):
     capabilities: list[CapabilityResponse]
 
 
+class VehicleMissionCreateRequest(BaseModel):
+    session_id: str | None = Field(default=None, max_length=128)
+
+
+class VehicleMissionMessageRequest(BaseModel):
+    text: str = Field(min_length=1, max_length=4000)
+    image_data_url: str | None = Field(default=None, max_length=15_000_000)
+
+
+class VehicleMissionResponse(BaseModel):
+    mission_id: str
+    status: str
+    vehicle: dict[str, Any] = Field(default_factory=dict)
+    problem: dict[str, Any] = Field(default_factory=dict)
+    evidence: list[dict[str, Any]] = Field(default_factory=list)
+    ai_assessment: dict[str, Any] = Field(default_factory=dict)
+    next_question: str | None = None
+    transcript: list[dict[str, Any]] = Field(default_factory=list)
+    result: dict[str, Any] = Field(default_factory=dict)
+
+
 class HumanAPIMissionRequest(BaseModel):
     goal: str = Field(min_length=1, max_length=2000)
     # Stable per-device id so the backend can recover the user's last mission ("when are they coming?").
