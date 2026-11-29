@@ -73,7 +73,7 @@ class ExotelVoiceAdapter:
         # Exotel accounts live on one cluster: api.exotel.com (Singapore) or api.in.exotel.com (Mumbai).
         # The wrong one returns 401, so it is configurable.
         host = os.getenv("EXOTEL_API_HOST", "api.in.exotel.com")
-        url = f"https://{host}/v1/Accounts/{self.config.account_sid}/Calls/connect"
+        url = f"https://{host}/v1/Accounts/{self.config.account_sid}/Calls/connect.json"
         data = {
             "From": phone_number,
             "CallerId": self.config.exophone,
