@@ -134,10 +134,14 @@ class HumanAPIMissionRuntime:
         return mission
 
     def find_by_call_sid(self, call_sid: str) -> str | None:
-        """The mission whose outbound call has this Exotel CallSid, if any."""
+        """Find the mission whose outbound call has this Exotel CallSid."""
         for mission in self._missions.values():
             if (mission.result or {}).get("call_sid") == call_sid:
                 return mission.mission_id
+        row = self.store.find_by_call_sid(call_sid)
+        if row and row["mission_type"] == "human_api":
+            self._missions[row["mission_id"]] = self._from_snapshot(row["snapshot"])
+            return row["mission_id"]
         return None
 
     def get(self, mission_id: str) -> Mission:
