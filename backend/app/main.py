@@ -6,6 +6,7 @@ from .capability_registry import get_capability_registry
 from .config import get_settings
 from .guardian import guardian_service
 from .human_api import human_api_runtime
+from .help_rescue import HelpRescueRuntime
 from .exotel_voice import build_exotel_adapter
 from .live_token import mint_live_token
 from .planner import build_planner, new_request_id
@@ -24,6 +25,11 @@ from .schemas import (
     HumanAPICallRequest,
     HumanAPIMissionResponse,
     LiveTokenResponse,
+    HelpMissionRequest,
+    HelpMissionResponse,
+    HelpMissionDetailResponse,
+    CallPersonRequest,
+    CallPersonResponse,
     MemberResponse,
     PlanRequest,
     PlanResponse,
@@ -31,6 +37,7 @@ from .schemas import (
 )
 
 settings = get_settings()
+help_rescue_runtime = HelpRescueRuntime()
 logging.basicConfig(level=logging.INFO)
 logger = logging.getLogger(__name__)
 
@@ -119,6 +126,135 @@ def _mission_response(mission) -> HumanAPIMissionResponse:
     )
 
 
+def _help_response(mission) -> HelpMissionResponse:
+    return HelpMissionResponse(
+        mission_id=mission.mission_id,
+        status=mission.status,
+        steps=mission.steps,
+        result_summary=mission.result_summary,
+        spoken_update=mission.spoken_update,
+    )
+
+
+def _help_detail_response(mission) -> HelpMissionDetailResponse:
+    return HelpMissionDetailResponse(
+        **_help_response(mission).model_dump(),
+        problem=mission.problem,
+        category=mission.category,
+        location=mission.location,
+        providers=[
+            {
+                "provider_id": p.provider_id,
+                "name": p.name,
+                "phone": p.phone,
+                "category": p.category,
+                "lat": p.lat,
+                "lng": p.lng,
+                "address": p.address,
+                "source": p.source,
+            }
+            for p in mission.providers
+        ],
+    )
+
+
+def _call_person_response(mission) -> CallPersonResponse:
+    return CallPersonResponse(
+        mission_id=mission.mission_id,
+        status=mission.status,
+        steps=mission.steps,
+        result_summary=mission.result_summary,
+        spoken_update=mission.spoken_update,
+        relationship=mission.relationship,
+        name=mission.name,
+        location=mission.location,
+    )
+
+
+@app.post(
+    f"{settings.api_prefix}/missions/help",
+    response_model=HelpMissionResponse,
+)
+async def create_help_mission(payload: HelpMissionRequest) -> HelpMissionResponse:
+    mission = help_rescue_runtime.create_help(
+        problem=payload.problem,
+        category=payload.category.value,
+        location=payload.location.model_dump(exclude_none=True),
+        locale=payload.locale,
+    )
+    try:
+        adapter = build_exotel_adapter(
+            api_key=settings.exotel_api_key,
+            api_token=settings.exotel_api_token,
+            account_sid=settings.exotel_account_sid,
+            exophone=settings.exotel_number,
+            public_base_url=settings.kural_public_url,
+            gemini_api_key=settings.gemini_api_key,
+            gemini_live_model=settings.gemini_live_model,
+        )
+    except ValueError as exc:
+        raise HTTPException(status_code=503, detail=str(exc)) from exc
+
+    import asyncio
+    asyncio.create_task(help_rescue_runtime.run_help(mission.mission_id, adapter))
+    return _help_response(mission)
+
+
+@app.post(
+    f"{settings.api_prefix}/missions/call-person",
+    response_model=CallPersonResponse,
+)
+async def create_call_person_mission(payload: CallPersonRequest) -> CallPersonResponse:
+    mission = help_rescue_runtime.create_call_person(
+        relationship=payload.relationship,
+        name=payload.name,
+        phone_number=payload.phone,
+        goal=payload.goal,
+        locale=payload.locale,
+    )
+    try:
+        adapter = build_exotel_adapter(
+            api_key=settings.exotel_api_key,
+            api_token=settings.exotel_api_token,
+            account_sid=settings.exotel_account_sid,
+            exophone=settings.exotel_number,
+            public_base_url=settings.kural_public_url,
+            gemini_api_key=settings.gemini_api_key,
+            gemini_live_model=settings.gemini_live_model,
+        )
+    except ValueError as exc:
+        raise HTTPException(status_code=503, detail=str(exc)) from exc
+
+    import asyncio
+    asyncio.create_task(help_rescue_runtime.run_call_person(mission.mission_id, adapter))
+    return _call_person_response(mission)
+
+
+@app.get(
+    f"{settings.api_prefix}/missions/{{mission_id}}",
+    response_model=HelpMissionResponse,
+)
+async def get_help_rescue_mission(mission_id: str) -> HelpMissionResponse:
+    try:
+        return _help_response(help_rescue_runtime.get(mission_id))
+    except ValueError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+
+
+@app.get(
+    f"{settings.api_prefix}/missions/{{mission_id}}/detail",
+    response_model=HelpMissionDetailResponse,
+)
+async def get_help_rescue_mission_detail(mission_id: str) -> HelpMissionDetailResponse:
+    try:
+        mission = help_rescue_runtime.get(mission_id)
+        if not hasattr(mission, "problem"):
+            raise ValueError("Not a help mission")
+        return _help_detail_response(mission)
+    except ValueError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+
+
 @app.post(
     f"{settings.api_prefix}/missions/human-api/mock",
     response_model=HumanAPIMissionResponse,
@@ -195,7 +331,13 @@ async def human_api_telephony_stream(websocket: WebSocket) -> None:
         )
         if mission_id:
             human_api_runtime.get(mission_id)  # unknown ids are rejected
-        bridged = await adapter.bridge(websocket, mission_id, resolve_mission)
+        bridged = await adapter.bridge(
+            websocket,
+            mission_id,
+            resolve_mission,
+            prompt_resolver=help_rescue_runtime.get_voice_prompt,
+            transcript_sink=help_rescue_runtime.attach_transcript,
+        )
         if bridged:
             human_api_runtime.get(bridged).status = "CALL_COMPLETED"
     except WebSocketDisconnect:
