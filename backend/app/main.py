@@ -713,6 +713,16 @@ if _STUDIO_DIR.is_dir():
 
     app.mount("/studio", StaticFiles(directory=_STUDIO_DIR, html=True), name="studio")
 
+@app.middleware("http")
+async def no_cache_for_web_pages(request: Request, call_next):
+    """Web Kural and the studio change often: make browsers re-check them instead of showing a stale copy
+    (files still come from the browser cache when unchanged, via ETag / Last-Modified)."""
+    response = await call_next(request)
+    if request.method == "GET" and not request.url.path.startswith(settings.api_prefix):
+        response.headers.setdefault("Cache-Control", "no-cache")
+    return response
+
+
 _WEB_DIR = __import__("pathlib").Path(__file__).resolve().parent.parent / "web"
 if _WEB_DIR.is_dir():
     app.mount("/", StaticFiles(directory=_WEB_DIR, html=True), name="web")
