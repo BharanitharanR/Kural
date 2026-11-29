@@ -5,6 +5,8 @@ from dataclasses import asdict, dataclass
 from datetime import datetime, timezone
 from uuid import uuid4
 
+from .mission_store import MissionStore
+
 
 @dataclass
 class MockProvider:
@@ -24,6 +26,7 @@ class Mission:
     transcript: list[dict]
     approval_required: bool = True
     approved: bool = False
+    session_id: str | None = None
 
 
 class HumanAPIMissionRuntime:
@@ -33,8 +36,9 @@ class HumanAPIMissionRuntime:
     discover -> call -> converse -> extract -> await approval -> confirm.
     """
 
-    def __init__(self) -> None:
+    def __init__(self, store: MissionStore | None = None) -> None:
         self._missions: dict[str, Mission] = {}
+        self.store = store or MissionStore()
         self._providers = [
             MockProvider(
                 provider_id="mechanic-demo-001",
@@ -43,7 +47,7 @@ class HumanAPIMissionRuntime:
             )
         ]
 
-    def create(self, goal: str) -> Mission:
+    def create(self, goal: str, session_id: str | None = None) -> Mission:
         mission_id = str(uuid4())
         provider = self._providers[0]
         mission = Mission(
@@ -53,16 +57,20 @@ class HumanAPIMissionRuntime:
             provider=provider,
             result={},
             transcript=[],
+            session_id=session_id,
         )
         self._missions[mission_id] = mission
+        self._persist(mission)
         return mission
 
     async def run_mock_call(self, mission_id: str) -> Mission:
         mission = self._get(mission_id)
         mission.status = "CONTACTING_PROVIDER"
+        self._persist(mission)
         await asyncio.sleep(0.05)
 
         mission.status = "CONVERSATION"
+        self._persist(mission)
         mission.transcript.extend(
             [
                 {
@@ -95,6 +103,7 @@ class HumanAPIMissionRuntime:
 
         await asyncio.sleep(0.05)
         mission.status = "RESULT_EXTRACTED"
+        self._persist(mission)
         mission.result = {
             "availability": "18:00",
             "home_visit": True,
@@ -105,6 +114,7 @@ class HumanAPIMissionRuntime:
         }
 
         mission.status = "AWAITING_APPROVAL"
+        self._persist(mission)
         return mission
 
     async def approve(self, mission_id: str) -> Mission:
@@ -114,6 +124,7 @@ class HumanAPIMissionRuntime:
 
         mission.approved = True
         mission.status = "COMMITTING"
+        self._persist(mission)
         await asyncio.sleep(0.05)
 
         mission.transcript.extend(
@@ -131,7 +142,7 @@ class HumanAPIMissionRuntime:
             ]
         )
         mission.status = "COMMITTED"
-        return mission
+        self._persist(mission)
 
     def find_by_call_sid(self, call_sid: str) -> str | None:
         """Find the mission whose outbound call has this Exotel CallSid."""
