@@ -120,8 +120,8 @@ async def create_plan(payload: PlanRequest, request: Request) -> PlanResponse:
                             provider="mission-context",
                             spoken_response=mission.result_summary,
                         )
-                            await memory.append_turn(conversation_id, "assistant", response.spoken_response)
-                            return response
+                        await memory.append_turn(conversation_id, "assistant", response.spoken_response)
+                        return response
 
         planner = build_planner(settings)
         memory_hits = await memory.recall(conversation_id, payload.text, limit=4)
