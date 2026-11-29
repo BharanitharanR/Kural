@@ -5,9 +5,11 @@ import json
 import logging
 import os
 import re
-from dataclasses import dataclass, field
+from dataclasses import asdict, dataclass, field
 from datetime import datetime, timezone
-from typing import Any
+from typing import Any, Callable
+
+from .mission_store import MissionStore
 
 import httpx
 
@@ -50,10 +52,14 @@ class HelpMission:
     call_sids: list[str] = field(default_factory=list)
     transcript: list[dict[str, str]] = field(default_factory=list)
     created_at: str = field(default_factory=lambda: datetime.now(timezone.utc).isoformat())
+    session_id: str | None = None
+    persist_callback: Callable[[Any], None] | None = field(default=None, init=False, repr=False, compare=False)
 
     def add_step(self, text: str) -> None:
         self.steps.append({"at": datetime.now(timezone.utc).isoformat(), "text": text})
         self.spoken_update = text
+        if self.persist_callback:
+            self.persist_callback(self)
 
 
 @dataclass
@@ -72,10 +78,14 @@ class CallPersonMission:
     result_summary: str | None = None
     spoken_update: str | None = None
     created_at: str = field(default_factory=lambda: datetime.now(timezone.utc).isoformat())
+    session_id: str | None = None
+    persist_callback: Callable[[Any], None] | None = field(default=None, init=False, repr=False, compare=False)
 
     def add_step(self, text: str) -> None:
         self.steps.append({"at": datetime.now(timezone.utc).isoformat(), "text": text})
         self.spoken_update = text
+        if self.persist_callback:
+            self.persist_callback(self)
 
 
 class PlacesResolver:
