@@ -62,11 +62,11 @@ const TOOLS = {
     params: { problem: S("The problem in the user's own words."), category: S("electrician, plumber, mechanic, or other.") }, required: ["problem", "category"], sensitive: true },
   choose_provider: { doc: "Pass on the user's pick from the shortlist Kural just read out: 1, 2, 3, auto (let Kural choose), or the shop name.",
     params: { choice: S("1, 2 or 3, auto, or the shop name as said.") }, required: ["choice"] },
-  call_contact: { doc: "Have Kural's server phone a family member (e.g. stranded with a puncture), find out where they are and send a mechanic there. The page asks the user to confirm.",
-    params: { recipient: S("Relationship id, e.g. son."), purpose: S("Why Kural is calling them.") }, required: ["recipient", "purpose"], sensitive: true },
+  call_contact: { doc: "Have Kural's server phone a family member. check_in=yes: a wellbeing call (talk, then report what they said). check_in=no: they are in trouble somewhere (e.g. stranded with a puncture): find out where they are and send a mechanic there. The page asks the user to confirm.",
+    params: { recipient: S("Relationship id, e.g. son or mother."), purpose: S("Why Kural is calling them / what to ask."), check_in: S("yes for a wellbeing check-in, no for finding them and sending help.") }, required: ["recipient", "purpose"], optional: ["check_in"], sensitive: true },
   set_home_address: { doc: "Save the user's home address (area and city at least), where help should come. Read it back first; the page also asks to confirm.",
     params: { address: S("The address as said: house/street, area, city.") }, required: ["address"], sensitive: true },
-  save_contact: { doc: "Add or update a person in the user's family list. Read the name and number back first; the page also asks to confirm.",
+  save_contact: { doc: "Add or update a person in the user's family list. Read the name (and number, if given) back first; the page also asks to confirm. In this studio a number is optional.",
     params: { relationship: S("son, daughter, mother, father, wife, husband, brother, sister, friend, doctor or emergency_contact."), name: S("Name as said."), phone: S("Digits only, e.g. 9876543210. Omit if not said.") }, required: ["relationship", "name"], optional: ["phone"], sensitive: true },
   remove_contact: { doc: "Remove a person from the family list. The page asks to confirm.", params: { relationship: S("Relationship id.") }, required: ["relationship"], sensitive: true },
   list_contacts: { doc: "Read back who is in the family list (numbers masked).", params: {}, required: [] },
@@ -75,6 +75,76 @@ const TOOLS = {
   create_reminder: { doc: "Set a reminder in this browser.", params: { time: S("'in N minutes' or 'HH:mm' (24h, today)."), text: S("Reminder text.") }, required: ["time", "text"] },
   set_setting: { doc: "Turn mute on (microphone fully off; only a tap turns it back on).", params: { setting: S("mute"), value: S("on or off") }, required: ["setting", "value"], sensitive: true },
 };
+
+// ---------- scenario studio ----------
+// Each scenario: who the judge plays, lines to try, extra instructions for Kural, its opening line, and the
+// pipeline steps with the events that complete them. Calls from this page are always simulated.
+const SCENARIOS = {
+  nri_son: {
+    title: "NRI son: “Take care of my mom”",
+    who: "You are <b>Arun</b>, working in <b>Dubai</b>. Your mother lives alone in <b>Chennai</b>. Ask Kural to check on her.",
+    tryIt: ["“Kural, I'm in Dubai. Can you check on my amma in Chennai? Her name is Lakshmi.”",
+            "“Ask if she took her medicines and whether she needs anything.”",
+            "“Remind me to call her every evening at 7.”"],
+    greeting: "The user picked the scenario: an NRI son abroad wants Kural to take care of his mother back home. Greet him in one short sentence in English and ask how you can help with his mother.",
+    instructions: `SCENARIO (demo): the user is an NRI son living abroad; his mother lives alone in India. Speak to him in English (or the language he uses).
+When he asks you to check on his mother: if "mother" is not in the people list, ask her name and save her with save_contact(relationship=mother, name=...) (no phone number is needed in this demo).
+Then call_contact(recipient=mother, purpose=<what he wants you to ask her>, check_in=yes). Kural's server phones her in Tamil and reports what she said; tell him clearly, including anything she needs.
+Then offer to remind him to call her every day (create_reminder) and to keep checking on her.`,
+    steps: [
+      { label: "Hear the son's request", detail: "He asks Kural to look after his mother", done: ["user_spoke"] },
+      { label: "Know who Amma is", detail: "Her name is saved by voice", done: ["contact:mother"] },
+      { label: "Son approves the call", detail: "Kural asks before calling anyone", done: ["confirmed:call_contact"] },
+      { label: "Kural calls Amma (in Tamil)", detail: "Wellbeing check: health, medicines, needs", done: ["mission:done"], active: ["mission:calling"] },
+      { label: "Report back to the son", detail: "What she said and what she needs", done: ["mission:done"] },
+      { label: "Daily check-in", detail: "A reminder to call her every day", done: ["tool:create_reminder"] },
+    ],
+  },
+  free: {
+    title: "Free conversation",
+    who: "Talk to Kural about anything: setting up people, getting help at home, calling family.",
+    tryIt: ["“current illa, fan work aagala”", "“My son is Bharani, number 98765 43210”"],
+    greeting: "Kural was just opened. Say in one short, warm sentence that you are awake and ready, and what they can ask (for example: help if the current goes off, or calling their son). Do not call any tool.",
+    instructions: "",
+    steps: [],
+  },
+};
+let scenario = null;            // the selected SCENARIOS entry
+const seen = new Set();         // events seen in this scenario run
+
+function scenarioEvent(name) {
+  if (!scenario || seen.has(name)) return;
+  seen.add(name); renderPipeline();
+}
+function renderPipeline() {
+  const box = $("pipeline");
+  if (!scenario || !scenario.steps.length) { box.hidden = true; return; }
+  box.hidden = false;
+  $("pipelineTitle").textContent = "Pipeline · " + scenario.title;
+  let activeGiven = false;
+  $("pipelineSteps").innerHTML = scenario.steps.map((st, i) => {
+    const done = st.done.some((e) => seen.has(e));
+    let cls = done ? "done" : "";
+    if (!done && !activeGiven && (i === 0 || (st.active || []).some((e) => seen.has(e)) || scenario.steps.slice(0, i).every((p) => p.done.some((e) => seen.has(e))))) { cls = "active"; activeGiven = true; }
+    return `<li class="${cls}"><span class="dot">${done ? "✓" : ""}</span><div><div class="label">${i + 1}. ${st.label}</div><div class="detail">${st.detail}</div></div></li>`;
+  }).join("");
+}
+function showBrief() {
+  const b = $("scenarioBrief");
+  if (!scenario) { b.hidden = true; return; }
+  b.hidden = false;
+  $("briefWho").innerHTML = scenario.who;
+  $("briefTry").innerHTML = scenario.tryIt.map((t) => `<li>${t}</li>`).join("");
+}
+async function startScenario(id) {
+  scenario = SCENARIOS[id] || null; seen.clear();
+  showBrief(); renderPipeline();
+  if (!scenario) return;
+  if (id === "nri_son" && people().mother) scenarioEvent("contact:mother");
+  disconnect();                                   // fresh session with this scenario's instructions
+  muted = false; store.set("muted", false);
+  await connect(scenario.greeting);
+}
 
 function prompt() {
   const ppl = Object.entries(people()).map(([id, p]) => `- ${id}: ${p.name}`).join("\n") || "(none configured)";
@@ -91,7 +161,8 @@ A family member in trouble elsewhere ("en paiyanukku call pannu, puncture") -> c
 After a sensitive tool, the page asks the user yes/no itself: do NOT ask "shall I?" yourself; when told the page is waiting, ask the question it gives you.
 You will get "[Kural update]" messages with progress: pass each on in one short sentence. When one lists shops and asks which, read them out (number, name, distance) and then call choose_provider with the user's answer ("rendu"/"second" -> 2, a name -> that name, "neengale paathukonga"/"you choose" -> auto).
 Never say someone was called, is coming or was messaged unless a [Kural update] says so. If you did not understand, ask again.
-Setting up by voice: "My son is Bharani, number 98765 43210" -> save_contact; read the name and number back first. "என் வீடு …" -> set_home_address. "Mute" -> set_setting(mute, on).`;
+Setting up by voice: "My son is Bharani, number 98765 43210" -> save_contact; read the name and number back first. "என் வீடு …" -> set_home_address. "Mute" -> set_setting(mute, on).
+${scenario && scenario.instructions ? "\n" + scenario.instructions : ""}`;
 }
 
 function setupMessage(model) {
@@ -203,14 +274,19 @@ async function connect(greeting) {
   setState("CONNECTING");
   try { if (!micCtx) await startMic(); ensureOut(); await outCtx.resume(); }
   catch (e) { setState("OFF"); status("Microphone permission is needed. Allow it and tap the wave."); return; }
-  ws = new WebSocket(`${LIVE_URL}?key=${encodeURIComponent(key)}`);
-  ws.onopen = () => send(setupMessage(store.get("model", config.live_model)));
-  ws.onmessage = async (ev) => {
+  // Each session only touches itself: a late "closed" from a previous session (e.g. after switching
+  // scenarios) must not wipe out the new one.
+  const sock = new WebSocket(`${LIVE_URL}?key=${encodeURIComponent(key)}`);
+  ws = sock;
+  sock.onopen = () => sock.send(JSON.stringify(setupMessage(store.get("model", config.live_model))));
+  sock.onmessage = async (ev) => {
+    if (ws !== sock) return;
     const text = typeof ev.data === "string" ? ev.data : await ev.data.text();
     let msg; try { msg = JSON.parse(text); } catch { return; }
     handle(msg, greeting); greeting = null;
   };
-  ws.onclose = (ev) => {
+  sock.onclose = (ev) => {
+    if (ws !== sock) return;
     const wasConnecting = state === "CONNECTING";
     ws = null; setState("OFF"); clearPlayback();
     if (wasConnecting || (ev.code !== 1000 && ev.reason)) {
@@ -288,7 +364,6 @@ function confirmationText(name, a) {
 // Checks that must pass before asking the user anything (returns a message to say, or null).
 function precheck(name, a) {
   if (name === "request_help" && !homeAddress()) return "முதல்ல உங்க வீட்டு முகவரியை சொல்லுங்க: “என் வீடு …, area, city”.";
-  if (name === "call_contact" && !people()[a.recipient.toLowerCase()]?.phone) return `உங்க ${RELATIONSHIPS[a.recipient.toLowerCase()]} நம்பர் இன்னும் சேர்க்கல.`;
   if (name === "save_contact" && a.phone && !normalizePhone(a.phone)) return "நம்பர் சரியா கேட்கல. ஒவ்வொரு எண்ணா மறுபடி சொல்லுங்க.";
   if (name === "set_home_address" && a.address.trim().length < 5) return "முகவரி சரியா கேட்கல. Area, ஊர் சொல்லுங்க.";
   if (name === "set_setting" && (a.setting || "").toLowerCase() !== "mute") return "Only mute can be changed by voice here.";
@@ -323,6 +398,7 @@ async function answer(yes) {
   if (!pending) return;
   const { call } = pending; pending = null; hideConfirm();
   if (!yes) { update(`${call.name}: the user said no; nothing was done`); return; }
+  scenarioEvent("confirmed:" + call.name);
   const r = await run(call.name, call.args || {});
   update(`${call.name}: ${r.result || r.error}`);
 }
@@ -331,7 +407,7 @@ async function run(name, a) {
   try {
     switch (name) {
       case "save_contact": { const p = people(); p[a.relationship.toLowerCase()] = { name: a.name.trim(), phone: a.phone ? normalizePhone(a.phone) : (p[a.relationship.toLowerCase()]?.phone || null) };
-        store.set("people", p); renderPeople(); return { result: `${a.name} saved as ${a.relationship}` }; }
+        store.set("people", p); renderPeople(); scenarioEvent("contact:" + a.relationship.toLowerCase()); return { result: `${a.name} saved as ${a.relationship}` }; }
       case "remove_contact": { const p = people(); delete p[a.relationship.toLowerCase()]; store.set("people", p); renderPeople(); return { result: "removed" }; }
       case "list_contacts": { const e = Object.entries(people());
         return { result: e.length ? e.map(([id, p]) => `${id}: ${p.name}${p.phone ? " (…" + p.phone.slice(-2) + ")" : ""}`).join("; ") : "nobody saved yet" }; }
@@ -346,11 +422,13 @@ async function run(name, a) {
       case "set_setting": setMuted(a.value.toLowerCase() === "on"); return { result: a.value.toLowerCase() === "on" ? "muted; the mic turns off now" : "unmuted" };
       case "request_help": {
         const category = CATEGORIES.includes(a.category.toLowerCase()) ? a.category.toLowerCase() : "other";
-        const s = await api("/v1/missions/help", { problem: a.problem, category, location: { address: homeAddress() }, locale: locale(), session_id: sessionId });
+        const s = await api("/v1/missions/help", { problem: a.problem, category, location: { address: homeAddress() }, locale: locale(), session_id: sessionId, simulate: true });
         track(s, `${CATEGORY_TA[category]} தேடல்`); return { result: "searching for help near home; updates will follow" };
       }
       case "call_contact": { const id = a.recipient.toLowerCase(); const p = people()[id];
-        const s = await api("/v1/missions/call-person", { relationship: id, name: p.name, phone: p.phone, goal: a.purpose, locale: locale(), session_id: sessionId });
+        // Calls from the studio are always simulated: no real phone rings, so a number is optional.
+        const s = await api("/v1/missions/call-person", { relationship: id, name: p.name, phone: p.phone || "+910000000000",
+          goal: a.purpose, locale: "ta-IN", session_id: sessionId, check_in: (a.check_in || "").toLowerCase().startsWith("y"), simulate: true });
         track(s, `${p.name}-க்கு call`); return { result: `calling ${p.name}; updates will follow` }; }
       case "choose_provider": {
         if (!mission || mission.status !== "choosing") return { error: "nothing to choose right now" };
@@ -374,6 +452,7 @@ function remind(time, text) {
   if (m1) ms = +m1[1] * (m1[2].startsWith("h") ? 3600000 : 60000);
   else if (m2) { const d = new Date(); d.setHours(+m2[1], +m2[2], 0, 0); if (d <= new Date()) d.setDate(d.getDate() + 1); ms = d - new Date(); }
   if (ms == null) return { error: "say a time like 'in 10 minutes' or '18:30'" };
+  scenarioEvent("tool:create_reminder");
   if ("Notification" in window && Notification.permission === "default") Notification.requestPermission();
   setTimeout(() => {
     if ("Notification" in window && Notification.permission === "granted") new Notification("Kural", { body: text });
@@ -394,7 +473,7 @@ async function poll() {
   try { applyMission(await api(`/v1/missions/${encodeURIComponent(mission.mission_id)}`)); } catch {}
 }
 function applyMission(s) {
-  mission = s; renderMission();
+  mission = s; renderMission(); scenarioEvent("mission:" + s.status);
   const finished = s.status === "done" || s.status === "failed";
   if (finished) clearInterval(missionTimer);
   const say = s.spoken_update || (finished ? s.result_summary : null);
@@ -509,8 +588,10 @@ $("startBtn").addEventListener("click", async () => {
   $("keyInput").value = "";
   $("keyScreen").hidden = true;
   muted = false; store.set("muted", false);
-  await connect("Kural was just opened. Say in one short, warm sentence that you are awake and ready, and what they can ask (for example: help if the current goes off, or calling their son). Do not call any tool.");
+  status("Pick a scenario above to begin");
+  $("scenarioSelect").focus();
 });
+$("scenarioSelect").addEventListener("change", (e) => startScenario(e.target.value));
 wave.addEventListener("click", () => { if (muted) setMuted(false); else if (state === "OFF") connect(); else disconnect(); });
 $("muteBtn").addEventListener("click", () => setMuted(!muted));
 document.querySelectorAll("[data-panel]").forEach((b) => b.addEventListener("click", () => {

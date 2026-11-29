@@ -33,6 +33,24 @@
   </header>
 
   <main>
+    <!-- Scenario studio: pick a persona, play it by voice, watch Kural's pipeline. Calls here are always simulated. -->
+    <section id="scenarioBar" class="scenarioBar">
+      <label for="scenarioSelect">Scenario</label>
+      <select id="scenarioSelect">
+        <option value="">Pick a persona to demo…</option>
+        <option value="nri_son">NRI son: “Take care of my mom”</option>
+        <option value="free">Free conversation</option>
+      </select>
+    </section>
+    <section id="scenarioBrief" class="brief" hidden>
+      <div id="briefWho" class="who"></div>
+      <div class="tryLabel">Try saying</div>
+      <ul id="briefTry" class="try"></ul>
+    </section>
+    <section id="pipeline" class="pipeline" hidden>
+      <div class="pipeHead"><span id="pipelineTitle">Pipeline</span><span class="simTag">calls simulated</span></div>
+      <ol id="pipelineSteps"></ol>
+    </section>
     <p id="simBanner" class="banner" hidden>Phone calls are simulated on this server: no real phone will ring.</p>
     <canvas id="wave" aria-label="Voice waveform" title="Tap to talk or stop"></canvas>
     <p id="status" class="status">…</p>

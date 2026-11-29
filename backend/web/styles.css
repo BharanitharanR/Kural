@@ -49,3 +49,25 @@ main { max-width: 1100px; margin: 0 auto; padding: 0 32px 40px; display: flex; f
 #settings label { display: flex; flex-direction: column; gap: 6px; margin: 12px 0; font-weight: 600; }
 #settings select, #settings input { font-size: 17px; padding: 8px; }
 #peopleList { font-size: 18px; }
+
+/* Scenario studio */
+.scenarioBar { display: flex; align-items: center; gap: 12px; width: 100%; margin-top: 8px; }
+.scenarioBar label { font-weight: 700; color: var(--muted); }
+.scenarioBar select { flex: 1; font-size: 19px; padding: 10px 12px; border: 2px solid var(--terracotta); border-radius: 12px; background: #fff; color: var(--ink); }
+.brief { width: 100%; background: #fff; border-radius: 16px; padding: 14px 18px; margin-top: 12px; border: 1px solid var(--mist); }
+.brief .who { font-size: 18px; }
+.brief .tryLabel { margin-top: 8px; font-size: 13px; font-weight: 700; color: var(--muted); letter-spacing: .06em; text-transform: uppercase; }
+.brief .try { margin: 4px 0 0; padding-left: 20px; color: var(--terracotta); font-size: 17px; }
+.pipeline { width: 100%; background: var(--mist); border-radius: 16px; padding: 14px 18px; margin-top: 12px; }
+.pipeHead { display: flex; justify-content: space-between; align-items: center; font-weight: 700; }
+.simTag { font-size: 12px; font-weight: 700; color: var(--muted); border: 1px solid var(--muted); border-radius: 999px; padding: 2px 8px; }
+.pipeline ol { list-style: none; margin: 10px 0 0; padding: 0; display: grid; gap: 8px; }
+.pipeline li { display: flex; gap: 12px; align-items: flex-start; padding: 8px 10px; border-radius: 12px; background: rgba(255,255,255,.6); }
+.pipeline li .dot { flex: 0 0 26px; height: 26px; border-radius: 50%; border: 2px solid #B9B1A5; display: grid; place-items: center; font-size: 14px; color: #fff; }
+.pipeline li .label { font-weight: 600; }
+.pipeline li .detail { font-size: 14px; color: var(--muted); }
+.pipeline li.active { background: #fff; box-shadow: 0 0 0 2px var(--terracotta) inset; }
+.pipeline li.active .dot { border-color: var(--terracotta); animation: pulse 1.2s ease-in-out infinite; }
+.pipeline li.done .dot { background: var(--leaf); border-color: var(--leaf); }
+.pipeline li.done .label { color: var(--leaf); }
+@keyframes pulse { 0%, 100% { box-shadow: 0 0 0 0 rgba(184,70,46,.5); } 50% { box-shadow: 0 0 0 8px rgba(184,70,46,0); } }

@@ -19,6 +19,14 @@ PERSON_LINES = [
     ("person", "Okay, thank you."),
 ]
 
+CHECK_IN_LINES = [
+    ("kural", "வணக்கம் அம்மா, நான் குரல். உங்க பையன் உங்களைப் பத்தி விசாரிக்கச் சொன்னார். எப்படி இருக்கீங்க?"),
+    ("person", "நல்லா இருக்கேன்ப்பா. காலையில மாத்திரை சாப்பிட்டேன். கொஞ்சம் முட்டி வலி மட்டும் இருக்கு."),
+    ("kural", "சரிம்மா. ஏதாவது வேணுமா?"),
+    ("person", "வீட்டுல காய்கறி தீர்ந்துடுச்சு. சனிக்கிழமை டாக்டர் appointment இருக்கு, கூட யாராவது வந்தா நல்லா இருக்கும்."),
+    ("kural", "சரிம்மா, உங்க பையன் கிட்ட சொல்லிடறேன். பத்திரமா இருங்க."),
+]
+
 PROVIDER_LINES = [
     ("kural", "வணக்கம், நான் குரல், ஒரு AI உதவியாளர். உங்களால வந்து உதவ முடியுமா? எவ்வளவு நேரம் ஆகும், charge எவ்வளவு?"),
     ("person", "ஆமா, இருபது நிமிஷத்துல வரேன். Visit charge முன்னூறு ரூபாய்."),
@@ -49,7 +57,8 @@ class SimulatedCalls:
         mission = self.runtime.get(mission_id)
         is_person = type(mission).__name__ == "CallPersonMission" and n == 0
         call_sid = f"sim-{next(self._ids)}"
-        self._calls[call_sid] = (mission_id, PERSON_LINES if is_person else PROVIDER_LINES)
+        script = (CHECK_IN_LINES if getattr(mission, "check_in", False) else PERSON_LINES) if is_person else PROVIDER_LINES
+        self._calls[call_sid] = (mission_id, script)
         return {"call_sid": call_sid, "status": "queued"}
 
     async def wait_for_terminal(self, call_sid: str, timeout_seconds: int = 60) -> str:

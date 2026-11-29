@@ -238,6 +238,8 @@ class HelpMissionRequest(BaseModel):
     locale: str = Field(default="en-IN", max_length=24)
     # Stable per-device id so the backend can recover the user's last mission ("when are they coming?").
     session_id: str | None = Field(default=None, max_length=128)
+    # The web studio never makes real calls: it asks for a simulated phone line whatever the server is set to.
+    simulate: bool = False
 
 
 class CallPersonRequest(BaseModel):
@@ -248,6 +250,10 @@ class CallPersonRequest(BaseModel):
     locale: str = Field(default="en-IN", max_length=24)
     # Stable per-device id so the backend can recover the user's last mission ("when are they coming?").
     session_id: str | None = Field(default=None, max_length=128)
+    # check_in: a wellbeing call (e.g. an NRI son asking Kural to check on his mother): talk, then report what
+    # they said. Otherwise the rescue flow: find out where they are and send a mechanic if they need one.
+    check_in: bool = False
+    simulate: bool = False
 
 
 class HelpMissionResponse(BaseModel):

@@ -89,6 +89,8 @@ class CallPersonMission:
     spoken_update: str | None = None
     created_at: str = field(default_factory=lambda: datetime.now(timezone.utc).isoformat())
     session_id: str | None = None
+    # True: a wellbeing check-in (talk, then report). False: the rescue flow (location -> mechanic).
+    check_in: bool = False
     persist_callback: Callable[[Any], None] | None = field(default=None, init=False, repr=False, compare=False)
 
     def add_step(self, text: str, spoken: str | None = None) -> None:
@@ -344,9 +346,11 @@ class HelpRescueRuntime:
         self._persist(mission)
         return mission
 
-    def create_call_person(self, relationship: str, name: str, phone: str, goal: str, locale: str, session_id: str | None = None) -> CallPersonMission:
+    def create_call_person(self, relationship: str, name: str, phone: str, goal: str, locale: str,
+                           session_id: str | None = None, check_in: bool = False) -> CallPersonMission:
         from uuid import uuid4
-        mission = CallPersonMission(str(uuid4()), "calling", relationship, name, phone, goal, locale, session_id=session_id)
+        mission = CallPersonMission(str(uuid4()), "calling", relationship, name, phone, goal, locale,
+                                    session_id=session_id, check_in=check_in)
         mission.persist_callback = self._persist
         self._person_missions[mission.mission_id] = mission
         self._persist(mission)
@@ -554,6 +558,15 @@ class HelpRescueRuntime:
         )
 
     def voice_prompt_for_person(self, mission: CallPersonMission) -> str:
+        if mission.check_in:
+            return (
+                f"You are Kural, a warm AI assistant, calling {mission.name}, the user's {mission.relationship}, on behalf "
+                f"of the family. Why: {mission.goal}. Greet them respectfully, say who asked you to call, and check on them: "
+                "how they are feeling, whether they have eaten and taken their medicines, and whether they need anything "
+                "(groceries, a doctor, a repair, someone to visit). Listen patiently and repeat back anything they need. "
+                "Do not promise that something has been arranged. Keep it short, kind and unhurried, then say goodbye. "
+                + language_rule(mission.locale)
+            )
         return (
             f"You are Kural calling {mission.name}, the user's {mission.relationship}. "
             f"Goal: {mission.goal}. The person may be stranded and may have no internet. "
@@ -686,6 +699,15 @@ class HelpRescueRuntime:
                 mission.status = "failed"
                 mission.result_summary = f"Could not complete the call to {mission.name}."
                 mission.add_step(mission.result_summary)
+                return
+
+            if mission.check_in:
+                # A wellbeing call: report what they said; nothing is dispatched.
+                summary = await self.summarize_provider_call(
+                    mission, mission.name, 0, f"a wellbeing check-in ({mission.goal})")
+                mission.status = "done"
+                mission.result_summary = summary
+                mission.add_step(f"{mission.name} said: {summary}", spoken=summary)
                 return
 
             mission.status = "searching"

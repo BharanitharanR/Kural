@@ -264,10 +264,10 @@ def _mission_response(mission) -> HumanAPIMissionResponse:
     )
 
 
-def _help_call_adapter():
-    """Real phone calls through Exotel, or the pretend line when calls are simulated (the docker-compose default,
-    or no Exotel account): the whole help flow then works on any laptop without phones."""
-    if simulate_calls():
+def _help_call_adapter(simulate: bool = False):
+    """Real phone calls through Exotel, or the pretend line when calls are simulated (asked for by the request, as the
+    web studio always does; the docker-compose default; or no Exotel account)."""
+    if simulate or simulate_calls():
         return SimulatedCalls(help_rescue_runtime)
     try:
         return build_exotel_adapter(
@@ -341,7 +341,7 @@ async def create_help_mission(payload: HelpMissionRequest) -> HelpMissionRespons
         location=payload.location.model_dump(exclude_none=True),
         locale=payload.locale,
     )
-    adapter = _help_call_adapter()
+    adapter = _help_call_adapter(payload.simulate)
 
     import asyncio
     asyncio.create_task(help_rescue_runtime.run_help(mission.mission_id, adapter))
@@ -360,8 +360,9 @@ async def create_call_person_mission(payload: CallPersonRequest) -> CallPersonRe
         goal=payload.goal,
         locale=payload.locale,
         session_id=payload.session_id,
+        check_in=payload.check_in,
     )
-    adapter = _help_call_adapter()
+    adapter = _help_call_adapter(payload.simulate)
 
     import asyncio
     asyncio.create_task(help_rescue_runtime.run_call_person(mission.mission_id, adapter))
