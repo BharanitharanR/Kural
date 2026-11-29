@@ -208,7 +208,7 @@ async def create_call_person_mission(payload: CallPersonRequest) -> CallPersonRe
     mission = help_rescue_runtime.create_call_person(
         relationship=payload.relationship,
         name=payload.name,
-        phone_number=payload.phone,
+        phone=payload.phone,
         goal=payload.goal,
         locale=payload.locale,
     )
@@ -324,6 +324,16 @@ async def human_api_telephony_stream(websocket: WebSocket) -> None:
             )
         return None
 
+    def resolve_transcript(resolved_mission_id: str, speaker: str, language: str, text: str) -> None:
+        try:
+            help_rescue_runtime.attach_transcript(resolved_mission_id, speaker, language, text)
+        except ValueError:
+            try:
+                mission = human_api_runtime.get(resolved_mission_id)
+                mission.transcript.append({"speaker": speaker, "language": language, "text": text})
+            except ValueError:
+                pass
+
     def resolve_prompt(resolved_mission_id: str) -> str:
         try:
             return help_rescue_runtime.get_voice_prompt(resolved_mission_id)
@@ -345,13 +355,16 @@ async def human_api_telephony_stream(websocket: WebSocket) -> None:
             gemini_live_model=settings.gemini_live_model,
         )
         if mission_id:
-            human_api_runtime.get(mission_id)  # unknown ids are rejected
+            try:
+                help_rescue_runtime.get(mission_id)
+            except ValueError:
+                human_api_runtime.get(mission_id)  # reject unknown ids
         bridged = await adapter.bridge(
             websocket,
             mission_id,
             resolve_mission,
             prompt_resolver=resolve_prompt,
-            transcript_sink=help_rescue_runtime.attach_transcript,
+            transcript_sink=resolve_transcript,
         )
         if bridged:
             try:
