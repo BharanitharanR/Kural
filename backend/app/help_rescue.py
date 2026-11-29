@@ -337,8 +337,8 @@ class HelpRescueRuntime:
                     mission.add_step(f"Call to {provider.name} failed: {type(exc).__name__}")
 
                 if status == "completed":
-                    mission.status = "waiting"
-                    mission.result_summary = f"{provider.name} answered the call. Kural is waiting for the provider result."
+                    mission.status = "done"
+                    mission.result_summary = f"{provider.name} answered the call. Kural completed the provider conversation."
                     mission.add_step(mission.result_summary)
                     return
 
