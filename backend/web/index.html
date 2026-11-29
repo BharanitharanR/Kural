@@ -9,7 +9,7 @@
 </head>
 <body>
   <!-- Key screen: the user's own Gemini key. It is used only by this browser to talk to Google. -->
-  <section id="keyScreen" class="overlay">
+  <section id="keyScreen" class="overlay" hidden>
     <div class="keyCard">
       <h1>KURAL</h1>
       <p class="tagline">Tell me what you want. · என்ன வேணும்னு சொல்லுங்க.</p>
@@ -19,6 +19,7 @@
       <p id="keyFine" class="fine">The key stays in this browser and goes only to Google (Gemini Live). It is never sent to the
         Kural server. Get one at <a href="https://aistudio.google.com/apikey" target="_blank" rel="noopener">aistudio.google.com/apikey</a>.</p>
       <button id="startBtn" class="primary">🎤 Start Kural</button>
+      <button id="keyCancel" class="link" type="button">Not now</button>
       <p id="keyError" class="error" hidden></p>
     </div>
   </section>
@@ -34,6 +35,11 @@
   </header>
 
   <main>
+    <!-- Shown only when no Gemini key is available: the app works without one, only talking to Kural needs it. -->
+    <section id="keyBanner" class="keyBanner" hidden>
+      <span>🔑 Gemini key not set: Kural can't listen yet. Everything else on this page works.</span>
+      <button id="addKeyBtn" class="primary" type="button">Add your Gemini key</button>
+    </section>
     <!-- Scenario studio: pick a persona, play it by voice, watch Kural's pipeline. Calls here are always simulated. -->
     <section id="scenarioBar" class="scenarioBar">
       <label for="scenarioSelect">Scenario</label>

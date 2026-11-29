@@ -1003,7 +1003,7 @@ $("startBtn").addEventListener("click", async () => {
   if (!key && !config.server_key) { showKeyScreen("Paste your Gemini API key first."); return; }
   if (key) { sessionStorage.setItem("kural.key", key); if ($("rememberKey").checked) localStorage.setItem("kural.key", key); }
   $("keyInput").value = "";
-  $("keyScreen").hidden = true;
+  $("keyScreen").hidden = true; updateKeyBanner();
   muted = false; store.set("muted", false);
   if (config.public || !key) {             // shared link: straight into a free conversation with Kural
     $("scenarioSelect").value = "free"; startScenario("free");
@@ -1013,7 +1013,16 @@ $("startBtn").addEventListener("click", async () => {
   }
 });
 $("scenarioSelect").addEventListener("change", (e) => startScenario(e.target.value));
-wave.addEventListener("click", () => { if (muted) setMuted(false); else if (state === "OFF") connect(); else disconnect(); });
+wave.addEventListener("click", () => {
+  if (muted) { setMuted(false); return; }
+  if (state !== "OFF") { disconnect(); return; }
+  if (!geminiKey() && !config.server_key) { showKeyScreen(); return; }
+  if (!scenario) { $("scenarioSelect").value = "free"; startScenario("free"); return; }   // tap the wave: free conversation
+  connect();
+});
+$("addKeyBtn").addEventListener("click", () => showKeyScreen());
+$("keyCancel").addEventListener("click", () => { $("keyScreen").hidden = true; });
+function updateKeyBanner() { $("keyBanner").hidden = !!(geminiKey() || config.server_key); }
 $("muteBtn").addEventListener("click", () => setMuted(!muted));
 document.querySelectorAll("[data-panel]").forEach((b) => b.addEventListener("click", () => {
   document.querySelectorAll(".panel").forEach((p) => p.hidden = p.id !== b.dataset.panel || !p.hidden);
@@ -1030,7 +1039,7 @@ $("typeForm").addEventListener("submit", async (e) => {
 $("langSelect").value = locale();
 $("langSelect").addEventListener("change", (e) => store.set("locale", e.target.value));
 $("modelInput").addEventListener("change", (e) => store.set("model", e.target.value.trim() || config.live_model));
-$("forgetKey").addEventListener("click", () => { sessionStorage.removeItem("kural.key"); localStorage.removeItem("kural.key"); disconnect(); showKeyScreen("Key forgotten."); });
+$("forgetKey").addEventListener("click", () => { sessionStorage.removeItem("kural.key"); localStorage.removeItem("kural.key"); disconnect(); updateKeyBanner(); status("Key forgotten."); });
 
 // Close the session after a quiet while; a tap on the wave reopens it.
 idleTimer = setInterval(() => { if (state === "LISTENING" && !pending && !kuralSpeaking() && Date.now() - lastActivity > IDLE_MS) disconnect(); }, 5000);
@@ -1043,6 +1052,9 @@ idleTimer = setInterval(() => { if (state === "LISTENING" && !pending && !kuralS
   $("modelInput").value = store.get("model", config.live_model);
   $("serverInfo").textContent = location.origin + (config.simulated_calls ? " · simulated calls" : " · real calls (Exotel)");
   renderPeople(); setState("OFF");
+  // The main screen shows straight away; without any Gemini key a "key not set" banner explains what's missing.
+  updateKeyBanner();
+  status(geminiKey() || config.server_key ? "Tap the wave and talk to Kural, or pick a scenario above" : "Add your Gemini key to talk to Kural");
   // Browsers only allow the mic and sound after a tap, so Kural always starts from this button.
   if (geminiKey()) { $("keyInput").placeholder = "Saved key will be used (or paste a new one)"; $("rememberKey").checked = true; }
   else if (config.server_key) {
