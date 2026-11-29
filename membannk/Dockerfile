@@ -6,7 +6,9 @@ ENV PYTHONDONTWRITEBYTECODE=1 \
     MEMBANNK_PORT=8000 \
     MEMBANNK_DATA_DIR=/data \
     QT_QPA_PLATFORM=offscreen \
-    HF_HOME=/models/huggingface     TRANSFORMERS_CACHE=/models/huggingface/transformers     TORCH_HOME=/models/torch
+    HF_HOME=/models/huggingface \
+    TRANSFORMERS_CACHE=/models/huggingface/transformers \
+    TORCH_HOME=/models/torch
 
 WORKDIR /app
 
