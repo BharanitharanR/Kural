@@ -19,3 +19,7 @@ docker compose up --build
 - Device execution: Android client only
 
 The backend creates action plans. The Android app owns camera/contact permissions, confirmation, and execution.
+
+## Android app
+
+The Kural Android app (Fire tablet / Android, Kotlin + Compose, voice via Gemini Live) is in [`android/`](android/README.md).
