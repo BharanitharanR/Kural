@@ -12,6 +12,7 @@ from .exotel_voice import build_exotel_adapter
 from .live_token import mint_live_token
 from .mission_store import MissionStore
 from .vehicle_mission import VehicleMissionRuntime
+from .scenario_pipeline import ScenarioPipelineRuntime
 from .memory import memory
 from .simulated_calls import SimulatedCalls, simulate_calls
 from .planner import build_planner, new_request_id
@@ -33,6 +34,8 @@ from .schemas import (
     VehicleMissionCreateRequest,
     VehicleMissionMessageRequest,
     VehicleMissionResponse,
+    ScenarioPipelineRequest,
+    ScenarioPipelineResponse,
     HelpMissionRequest,
     HelpChoiceRequest,
     HelpMissionResponse,
@@ -50,6 +53,7 @@ mission_store = MissionStore()
 help_rescue_runtime = HelpRescueRuntime(store=mission_store)
 human_api_runtime = HumanAPIMissionRuntime(store=mission_store)
 vehicle_mission_runtime = VehicleMissionRuntime(store=mission_store)
+scenario_pipeline_runtime = ScenarioPipelineRuntime()
 logging.basicConfig(level=logging.INFO)
 logger = logging.getLogger(__name__)
 if simulate_calls():
@@ -200,6 +204,30 @@ async def vehicle_mission_contact(mission_id: str) -> VehicleMissionResponse:
         return VehicleMissionResponse(**mission.__dict__)
     except ValueError as exc:
         raise HTTPException(status_code=409, detail=str(exc)) from exc
+
+
+@app.post(
+    f"{settings.api_prefix}/pipelines/design",
+    response_model=ScenarioPipelineResponse,
+)
+async def design_scenario_pipeline(payload: ScenarioPipelineRequest) -> ScenarioPipelineResponse:
+    try:
+        pipeline = await scenario_pipeline_runtime.design(payload.text, payload.session_id)
+        return ScenarioPipelineResponse(**pipeline.as_dict())
+    except Exception as exc:
+        logger.exception("Scenario pipeline design failed")
+        raise HTTPException(status_code=502, detail="Unable to design scenario pipeline") from exc
+
+
+@app.get(
+    f"{settings.api_prefix}/pipelines/{{pipeline_id}}",
+    response_model=ScenarioPipelineResponse,
+)
+async def get_scenario_pipeline(pipeline_id: str) -> ScenarioPipelineResponse:
+    try:
+        return ScenarioPipelineResponse(**scenario_pipeline_runtime.get(pipeline_id).as_dict())
+    except ValueError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
 
 
 @app.post(f"{settings.api_prefix}/live-token", response_model=LiveTokenResponse)
