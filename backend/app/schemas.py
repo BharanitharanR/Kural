@@ -85,6 +85,25 @@ class VehicleMissionResponse(BaseModel):
     result: dict[str, Any] = Field(default_factory=dict)
 
 
+class ScenarioPipelineRequest(BaseModel):
+    text: str = Field(min_length=1, max_length=8000)
+    session_id: str | None = Field(default=None, max_length=128)
+
+
+class ScenarioPipelineResponse(BaseModel):
+    pipeline_id: str
+    session_id: str
+    persona: str
+    title: str
+    goal: str
+    context: dict[str, Any] = Field(default_factory=dict)
+    steps: list[dict[str, Any]] = Field(default_factory=list)
+    capabilities: list[str] = Field(default_factory=list)
+    success_criteria: list[str] = Field(default_factory=list)
+    pending_questions: list[str] = Field(default_factory=list)
+    raw_request: str
+
+
 class HumanAPIMissionRequest(BaseModel):
     goal: str = Field(min_length=1, max_length=2000)
     # Stable per-device id so the backend can recover the user's last mission ("when are they coming?").
