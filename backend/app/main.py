@@ -173,7 +173,7 @@ async def create_vehicle_mission(payload: VehicleMissionCreateRequest) -> Vehicl
 
 
 @app.post(
-    f"{settings.api_prefix}/missions/vehicle/{mission_id}/message",
+    f"{settings.api_prefix}/missions/vehicle/{{mission_id}}/message",
     response_model=VehicleMissionResponse,
 )
 async def vehicle_mission_message(
@@ -195,7 +195,7 @@ async def vehicle_mission_message(
 
 
 @app.post(
-    f"{settings.api_prefix}/missions/vehicle/{mission_id}/contact",
+    f"{settings.api_prefix}/missions/vehicle/{{mission_id}}/contact",
     response_model=VehicleMissionResponse,
 )
 async def vehicle_mission_contact(mission_id: str) -> VehicleMissionResponse:
