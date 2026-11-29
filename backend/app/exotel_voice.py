@@ -65,7 +65,7 @@ class ExotelVoiceAdapter:
         self.gemini_api_key = gemini_api_key
         self.gemini_live_model = gemini_live_model
 
-    async def start_call(self, mission_id: str, phone_number: str) -> dict[str, Any]:
+    async def start_call(self, mission_id: str, phone_number: str, custom_prompt: str | None = None) -> dict[str, Any]:
         stream_url = (
             f"{self.config.public_base_url.rstrip('/')}/v1/missions/human-api/"
             f"telephony/stream?mission_id={mission_id}"
@@ -98,7 +98,30 @@ class ExotelVoiceAdapter:
 
         return {"call_sid": call_sid, "status": call.get("Status", "queued")}
 
-    async def bridge(self, websocket: WebSocket, mission_id: str | None, resolve_mission=None) -> str | None:
+    async def get_call_status(self, call_sid: str) -> str:
+        host = os.getenv("EXOTEL_API_HOST", "api.in.exotel.com")
+        url = f"https://{host}/v1/Accounts/{self.config.account_sid}/Calls/{call_sid}.json"
+        async with httpx.AsyncClient(timeout=15.0) as client:
+            response = await client.get(
+                url,
+                auth=(self.config.api_key, self.config.api_token),
+            )
+            response.raise_for_status()
+            payload = response.json()
+        call = payload.get("Call", payload.get("call", {}))
+        return str(call.get("Status", "unknown")).lower()
+
+    async def wait_for_terminal(self, call_sid: str, timeout_seconds: int = 60) -> str:
+        import asyncio
+        deadline = asyncio.get_running_loop().time() + timeout_seconds
+        while asyncio.get_running_loop().time() < deadline:
+            status = await self.get_call_status(call_sid)
+            if status in {"completed", "failed", "busy", "no-answer"}:
+                return status
+            await asyncio.sleep(2)
+        return "no-answer"
+
+    async def bridge(self, websocket: WebSocket, mission_id: str | None, resolve_mission=None, prompt_resolver=None, transcript_sink=None) -> str | None:
         """Bridge an answered Exotel call to Gemini Live.
 
         Exotel drops query parameters from StreamUrl, so the call is identified from Exotel's
@@ -146,15 +169,13 @@ class ExotelVoiceAdapter:
                 "systemInstruction": {
                     "parts": [{
                         "text": (
-                            "You are Kural, an AI assistant calling on behalf of the user. "
-                            "This is a test call to the user's own phone. Start in Hindi: say "
-                            "that you are Kural and this is a test call, then ask whether the "
-                            "person can hear you. LANGUAGE: always reply in the language the "
-                            "other person is speaking. If they speak Tamil (or Tanglish), switch "
-                            "to Tamil immediately and stay in Tamil; likewise for English or any "
-                            "other language. Switch back only if they do. Keep responses short "
-                            "and conversational. Never claim that a real booking or payment "
-                            "has happened."
+                            prompt_resolver(mission_id) if prompt_resolver else (
+                                "You are Kural, an AI assistant calling on behalf of the user. "
+                                "Start by greeting the person and explain that you are an AI assistant. "
+                                "LANGUAGE: reply in the language the other person is speaking. "
+                                "Keep responses short and conversational. Never claim that a booking or payment "
+                                "has happened unless the backend explicitly confirms it."
+                            )
                         )
                     }]
                 },
@@ -231,7 +252,11 @@ class ExotelVoiceAdapter:
                     content = message.get("serverContent", {})
                     for key in ("inputTranscription", "outputTranscription"):
                         if content.get(key, {}).get("text"):
-                            logger.info("gemini %s: %s", key, content[key]["text"])
+                            text = content[key]["text"]
+                            logger.info("gemini %s: %s", key, text)
+                            if transcript_sink:
+                                speaker = "person" if key == "inputTranscription" else "kural"
+                                transcript_sink(mission_id, speaker, "", text)
                     if content.get("interrupted") or content.get("turnComplete"):
                         logger.info("gemini %s; stats %s", "interrupted" if content.get("interrupted") else "turnComplete", stats)
                     model_turn = message.get("serverContent", {}).get("modelTurn", {})
