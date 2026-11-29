@@ -3,16 +3,16 @@
   "model": "gemini-3.8-live",
   "scenarios": {
     "nri_son": {
-      "start": "Scenario one. A son living abroad wants Kural to look after his mother. He will talk to Kural in his own words.",
-      "user_spoke": "Kural is listening to what the son needs.",
-      "contact:mother": "Kural saved his mother's details. Before calling anyone, Kural always asks the son first.",
-      "rx:shared": "The son shared the prescription. Gemini read the medicines from the photo, and Kural saved them to its memory.",
-      "help:preparing": "Kural now works out where his mother lives, checks what it remembers, and searches the web for local prices and reviews.",
-      "help:calling": "Kural is phoning a nearby pharmacy and negotiating within the son's limit. In this studio the shop is played by Gemini.",
-      "help:done": "Kural compared the offers. It tells the son the best one. Nothing is ordered without his yes.",
-      "confirmed:call_contact": "The son said yes. Kural now phones his mother by itself. The son is not on that call. Listen in.",
-      "mission:done": "The call is over. Kural now tells the son what his mother said.",
-      "tool:create_reminder": "Kural set the reminder the son asked for."
+      "start": "A son living abroad uses his Kural app to stay connected to his mother in India. Kural OS works between them, while his mother's Kural is at home.",
+      "user_spoke": "The son is speaking to Kural through his Kural app.",
+      "contact:mother": "Kural OS has the mother's details. Before calling anyone, Kural always asks the son first.",
+      "rx:shared": "The son shared the prescription through his Kural app. Kural OS read the medicines and saved them to MemBannk.",
+      "help:preparing": "Kural OS is checking what it remembers, where the mother lives, and local pharmacy prices and reviews.",
+      "help:calling": "Kural OS is calling a nearby pharmacy and negotiating on the son's behalf. In this studio the shop is played by Gemini.",
+      "help:done": "Kural OS compared the offers and is bringing the best one back to the son's Kural app. Nothing is ordered without his yes.",
+      "confirmed:call_contact": "The son said yes in his Kural app. Kural OS now calls the mother through her Kural at home. The son is not on that call.",
+      "mission:done": "The mother's Kural call is over. Kural OS brings the result back to the son's Kural app.",
+      "tool:create_reminder": "Kural OS saved the reminder to the son's Kural app."
     }
   }
 }
