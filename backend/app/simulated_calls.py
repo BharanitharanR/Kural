@@ -49,6 +49,7 @@ class SimulatedCalls:
         self._ids = count(1)
         self._calls: dict[str, tuple[str, list[tuple[str, str]]]] = {}
         self._per_mission: dict[str, int] = {}
+        self.max_calls = 3  # pretend shops are played by Gemini: three are enough to compare offers
 
     async def start_call(self, mission_id: str, phone_number: str, custom_prompt: str | None = None) -> dict[str, Any]:
         # A call-person mission phones the person first, then a mechanic; a help mission only phones providers.
@@ -58,6 +59,15 @@ class SimulatedCalls:
         is_person = type(mission).__name__ == "CallPersonMission" and n == 0
         call_sid = f"sim-{next(self._ids)}"
         script = (CHECK_IN_LINES if getattr(mission, "check_in", False) else PERSON_LINES) if is_person else PROVIDER_LINES
+        # A help job with a call brief: Gemini plays the shopkeeper against Kural's real call prompt, so the
+        # negotiation in the studio is real model behaviour (no phone rings). Falls back to the fixed lines.
+        if not is_person and custom_prompt and getattr(mission, "brief", None):
+            try:
+                from .negotiation import simulate_shop_call
+                provider = mission.providers[mission.current_provider_index]
+                script = await simulate_shop_call(self.runtime.long_text, custom_prompt, provider.name, mission.category)
+            except Exception:
+                pass
         self._calls[call_sid] = (mission_id, script)
         return {"call_sid": call_sid, "status": "queued"}
 

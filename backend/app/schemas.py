@@ -221,6 +221,7 @@ class HelpCategory(StrEnum):
     ELECTRICIAN = "electrician"
     PLUMBER = "plumber"
     MECHANIC = "mechanic"
+    PHARMACY = "pharmacy"
     OTHER = "other"
 
 
@@ -229,6 +230,10 @@ class MissionLocation(BaseModel):
     lat: float | None = None
     lng: float | None = None
     radius_m: int = Field(default=5000, ge=500, le=50000)
+    # Live location from the device (GPS / browser): how precise, and how old.
+    accuracy_m: float | None = None
+    captured_at: str | None = Field(default=None, max_length=40)
+    source: str | None = Field(default=None, max_length=32)  # "gps" | "browser" | "home"
 
 
 class HelpMissionRequest(BaseModel):
@@ -240,6 +245,27 @@ class HelpMissionRequest(BaseModel):
     session_id: str | None = Field(default=None, max_length=128)
     # The web studio never makes real calls: it asks for a simulated phone line whatever the server is set to.
     simulate: bool = False
+    # The family's own limits for the negotiation (never overridden by the model).
+    ceiling_inr: int | None = Field(default=None, ge=0)
+    target_inr: int | None = Field(default=None, ge=0)
+    allow: str | None = Field(default=None, max_length=300)  # e.g. "generic substitutes ok, any brand"
+
+
+class MemoryTurn(BaseModel):
+    session_id: str = Field(min_length=1, max_length=128)
+    role: str = Field(pattern="^(user|kural)$")
+    text: str = Field(min_length=1, max_length=4000)
+
+
+class MemoryFact(BaseModel):
+    kind: str = Field(min_length=1, max_length=64)
+    text: str = Field(min_length=1, max_length=4000)
+    tags: list[str] = Field(default_factory=list, max_length=12)
+
+
+class MemoryRecall(BaseModel):
+    query: str = Field(min_length=1, max_length=500)
+    limit: int = Field(default=6, ge=1, le=20)
 
 
 class CallPersonRequest(BaseModel):

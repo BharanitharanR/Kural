@@ -83,3 +83,4 @@ main { max-width: 1100px; margin: 0 auto; padding: 0 32px 40px; display: flex; f
 .panel details summary { cursor: pointer; font-weight: 700; margin: 10px 0 6px; }
 .logHead { margin-top: 12px; }
 .modelLog { flex: 1; max-height: none !important; }
+.pipeline li .callLines .gloss { color: #6b6b6b; font-size: 12.5px; margin-left: 4px; }

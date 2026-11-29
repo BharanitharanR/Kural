@@ -10,6 +10,7 @@ from datetime import datetime, timezone
 from typing import Any, Callable
 
 from .mission_store import MissionStore
+from . import negotiation
 
 import httpx
 
@@ -20,6 +21,7 @@ SERVICE_QUERIES = {
     "electrician": '["craft"="electrician"]',
     "plumber": '["craft"="plumber"]',
     "mechanic": '["shop"="car_repair"]',
+    "pharmacy": '["amenity"="pharmacy"]',
     "other": '["shop"]',
 }
 
@@ -61,6 +63,14 @@ class HelpMission:
     options: list[dict[str, Any]] = field(default_factory=list)
     choice: str | None = None
     choice_event: asyncio.Event | None = field(default=None, repr=False, compare=False)
+    # Dialogue engine (negotiation.py): the family's limits, the area from the live location, what memory and web
+    # research said, the call brief, and the structured offer from each call.
+    limits: dict[str, Any] = field(default_factory=dict)
+    area: dict[str, Any] = field(default_factory=dict)
+    known: list[str] = field(default_factory=list)
+    research: dict[str, Any] = field(default_factory=dict)
+    brief: dict[str, Any] = field(default_factory=dict)
+    offers: list[dict[str, Any]] = field(default_factory=list)
 
     def add_step(self, text: str, spoken: str | None = None) -> None:
         self.steps.append({"at": datetime.now(timezone.utc).isoformat(), "text": text})
@@ -273,7 +283,7 @@ class AdiyanWhatsAppAdapter:
 
 class HelpRescueRuntime:
     def __init__(self, places: PlacesResolver | None = None, adiyan: AdiyanWhatsAppAdapter | None = None,
-                 store: MissionStore | None = None, summarize_text=None) -> None:
+                 store: MissionStore | None = None, summarize_text=None, memory=None, search_fn=None) -> None:
         self._missions: dict[str, HelpMission] = {}
         self._person_missions: dict[str, CallPersonMission] = {}
         self.store = store or MissionStore()
@@ -281,6 +291,11 @@ class HelpRescueRuntime:
         self.adiyan = adiyan or AdiyanWhatsAppAdapter()
         # async (prompt) -> str; Gemini by default. Tests pass a fake.
         self.summarize_text = summarize_text or gemini_text
+        # Longer jobs (call brief, offer, a simulated shop): more time than a one-line summary.
+        self.long_text = (lambda prompt: gemini_text(prompt, timeout=45.0)) if summarize_text is None else summarize_text
+        # MemBannk (app.memory.memory) and web research (negotiation.gemini_search); None turns each off.
+        self.memory = memory
+        self.search_fn = search_fn
 
     async def understand_person_call(self, mission) -> dict[str, Any] | None:
         """Ask Gemini what the stranded person actually said: do they still need help, and where are they (as a
@@ -340,9 +355,11 @@ class HelpRescueRuntime:
         return {"Tamil": f"{provider_name} சொன்னது: “{quote}”", "Hindi": f"{provider_name} ने कहा: “{quote}”"}.get(
             lang, f"{provider_name} said: “{quote}”")
 
-    def create_help(self, problem: str, category: str, location: dict[str, Any], locale: str, session_id: str | None = None) -> HelpMission:
+    def create_help(self, problem: str, category: str, location: dict[str, Any], locale: str, session_id: str | None = None,
+                    limits: dict[str, Any] | None = None) -> HelpMission:
         from uuid import uuid4
-        mission = HelpMission(str(uuid4()), "searching", problem, category, locale, location, session_id=session_id)
+        mission = HelpMission(str(uuid4()), "searching", problem, category, locale, location, session_id=session_id,
+                              limits={k: v for k, v in (limits or {}).items() if v not in (None, "")})
         mission.persist_callback = self._persist
         self._missions[mission.mission_id] = mission
         self._persist(mission)
@@ -401,6 +418,8 @@ class HelpRescueRuntime:
                 call_sids=data.get("call_sids", []), transcript=data.get("transcript", []),
                 created_at=data.get("created_at", datetime.now(timezone.utc).isoformat()),
                 session_id=data.get("session_id"),
+                limits=data.get("limits", {}), area=data.get("area", {}), known=data.get("known", []),
+                research=data.get("research", {}), brief=data.get("brief", {}), offers=data.get("offers", []),
             )
         else:
             mission = CallPersonMission(
@@ -544,10 +563,59 @@ class HelpRescueRuntime:
         mission.choice_event = None
         return [chosen] + [p for i, p in enumerate(mission.providers) if i != index]
 
+    async def prepare_negotiation(self, mission: HelpMission) -> None:
+        """Area from the live location, what MemBannk knows, web research, then the call brief. Best effort."""
+        try:
+            mission.area = await negotiation.resolve_area(mission.location)
+            mission.add_step(f"Area: {mission.area['label']} (from the {mission.area.get('source', 'location')}).")
+        except Exception as exc:
+            logger.warning("Area lookup failed (%s)", type(exc).__name__)
+        area = mission.area.get("label") or mission.location.get("address") or "India"
+        if self.memory is not None:
+            mission.known = await self.memory.recall_context(
+                f"{mission.category} {mission.problem} {area} price quote shop limit", limit=6)
+            if mission.known:
+                mission.add_step(f"Remembered {len(mission.known)} things from earlier jobs (MemBannk).")
+        if self.search_fn is not None:
+            try:
+                shops = [{"name": p.name, "rating": p.rating} for p in mission.providers[:4]]
+                mission.research = await negotiation.research(mission.category, mission.problem, area, shops,
+                                                               mission.known, search_fn=self.search_fn)
+                mission.add_step(f"Checked prices and reviews online for {area} ({len(mission.research.get('sources', []))} sources).")
+                if self.memory is not None:
+                    await self.memory.save_fact("research", json.dumps(
+                        {k: mission.research.get(k) for k in ("price_range", "cost_of_living", "shops", "negotiable",
+                                                             "not_negotiable", "ask", "red_flags")}, ensure_ascii=False),
+                        [mission.category, area.split(",")[0], "research"])
+            except Exception as exc:
+                logger.warning("Research failed (%s); using memory and general questions", type(exc).__name__)
+        mission.brief = await negotiation.build_brief(self.long_text, mission.category, mission.problem, area,
+                                                      mission.research or None, mission.known, mission.limits)
+        target, ceiling = mission.brief.get("target_inr"), mission.brief.get("ceiling_inr")
+        mission.add_step("Call brief ready" + (f": aim for ₹{target}" if target else "") + (f", never above ₹{ceiling}" if ceiling else "") + ".")
+
+    def call_options(self, mission_id: str) -> dict[str, Any]:
+        """Live model settings per call: calls to businesses think harder and may search the web mid-call."""
+        try:
+            mission = self.get(mission_id)
+        except ValueError:
+            return {}
+        if isinstance(mission, HelpMission):
+            opts: dict[str, Any] = {"model": os.getenv("GEMINI_BUSINESS_CALL_MODEL", "gemini-3.8-live-extended-thinking")}
+            if os.getenv("KURAL_CALL_SEARCH", "1") != "0":
+                opts["tools"] = [{"googleSearch": {}}]
+            return opts
+        return {}
+
     def voice_prompt_for_provider(self, mission: HelpMission, provider: ServiceProvider) -> str:
         location = mission.location.get("address") or (
             f"latitude {mission.location.get('lat')}, longitude {mission.location.get('lng')}"
         )
+        if mission.brief:
+            near = mission.area.get("label") or location
+            return negotiation.dialogue_prompt(provider.name, mission.category, mission.brief, mission.research or None,
+                                               mission.known, mission.offers, f"{location} (area: {near})",
+                                               language_rule(mission.locale))
         return (
             f"You are Kural calling {provider.name} on behalf of a user who needs help. "
             f"Problem: {mission.problem}. Service category: {mission.category}. "
@@ -630,7 +698,11 @@ class HelpRescueRuntime:
 
             providers = await self.wait_for_choice(mission)
             mission.providers = providers
-            for index, provider in enumerate(providers[:call_limit()]):
+            if os.getenv("KURAL_NEGOTIATE", "1") != "0" and (self.memory is not None or self.search_fn is not None):
+                mission.status = "preparing"
+                await self.prepare_negotiation(mission)
+            to_call = providers[:min(call_limit(), getattr(exotel_adapter, "max_calls", None) or call_limit())]
+            for index, provider in enumerate(to_call):
                 mission.current_provider_index = index
                 mission.status = "calling"
                 mission.add_step(f"Calling {provider.name}.")
@@ -651,10 +723,21 @@ class HelpRescueRuntime:
 
                 if status == "completed":
                     summary = await self.summarize_provider_call(mission, provider.name, transcript_start, mission.problem)
-                    mission.status = "done"
-                    mission.result_summary = summary
+                    offer = None
+                    if mission.brief:
+                        convo = "\n".join(f"{'Kural' if t.get('speaker') == 'kural' else provider.name}: {t.get('text', '')}"
+                                           for t in mission.transcript[transcript_start:])
+                        offer = await negotiation.extract_offer(self.long_text, provider.name, mission.brief, convo)
+                        if offer:
+                            offer["spoken"] = summary
+                            mission.offers.append(offer)
+                            await self._remember_quote(mission, offer)
                     mission.add_step(f"{provider.name} answered: {summary}", spoken=summary)
-                    return
+                    if negotiation.good_enough(offer, mission.brief) or index == len(to_call) - 1:
+                        self._finish_with_best(mission, offer, summary)
+                        return
+                    mission.add_step(f"{provider.name}'s offer is above the target; calling the next shop with this quote.")
+                    continue
 
                 mission.add_step(f"{provider.name} did not answer.")
                 if self.adiyan.configured:
@@ -676,6 +759,9 @@ class HelpRescueRuntime:
                         logger.exception("Adiyan fallback failed provider=%s", provider.name)
                         mission.add_step(f"WhatsApp fallback failed for {provider.name}: {type(exc).__name__}")
 
+            if mission.offers:
+                self._finish_with_best(mission, None, None)
+                return
             mission.status = "failed"
             mission.result_summary = "No nearby provider answered and no WhatsApp fallback succeeded."
             mission.add_step(mission.result_summary)
@@ -684,6 +770,33 @@ class HelpRescueRuntime:
             mission.status = "failed"
             mission.result_summary = "Kural could not complete the help search."
             mission.add_step(f"Mission failed: {type(exc).__name__}")
+
+    async def _remember_quote(self, mission: HelpMission, offer: dict[str, Any]) -> None:
+        if self.memory is None:
+            return
+        area = mission.area.get("label", "")
+        text = (f"{offer['provider']} ({mission.category}, {area}) for \"{mission.problem}\": {offer.get('summary')}"
+                + (f" Total ₹{offer['total_inr']}." if offer.get("total_inr") else "")
+                + (f" Parts/brands: {offer['parts_or_brands']}." if offer.get("parts_or_brands") else "")
+                + (f" Warranty: {offer['warranty']}." if offer.get("warranty") else ""))
+        await self.memory.save_fact("shop quote", text, [mission.category, offer["provider"], area.split(",")[0], "price"])
+
+    def _finish_with_best(self, mission: HelpMission, last_offer: dict[str, Any] | None, last_summary: str | None) -> None:
+        best = negotiation.best_offer(mission.offers) if mission.offers else None
+        mission.status = "done"
+        if best is None:
+            mission.result_summary = last_summary or (last_offer or {}).get("spoken") or "No shop could help."
+        else:
+            mission.result_summary = best.get("spoken") or best.get("summary")
+            if len(mission.offers) > 1:
+                mission.add_step("Compared offers: " + "; ".join(
+                    f"{o['provider']} {('₹' + str(o['total_inr'])) if o.get('total_inr') else ''}".strip() for o in mission.offers)
+                    + f". Best: {best['provider']}.")
+        mission.add_step("Nothing is booked or paid: the user decides.", spoken=mission.result_summary)
+        if self.memory is not None:
+            asyncio.create_task(self.memory.save_fact("job outcome", f"{mission.category} job \"{mission.problem}\" in "
+                                                      f"{mission.area.get('label', '')}: {mission.result_summary}",
+                                                      [mission.category, "outcome"]))
 
     async def run_call_person(self, mission_id: str, exotel_adapter) -> None:
         mission = self._person_missions[mission_id]
@@ -823,6 +936,7 @@ GOOGLE_QUERIES = {
     "electrician": "electrician",
     "plumber": "plumber",
     "mechanic": "mechanic tyre puncture repair",
+    "pharmacy": "pharmacy medical store home delivery",
     "other": "home repair service",
 }
 
@@ -861,6 +975,7 @@ DEMO_SHOP_NAMES = {
     "electrician": ["Selvam Electricals", "Sri Murugan Electric Works", "City Power Services"],
     "plumber": ["Selvam Plumbing", "Sri Murugan Pipe Works", "City Water Services"],
     "mechanic": ["Selvam Tyres", "Sri Murugan Auto Works", "City Puncture Shop"],
+    "pharmacy": ["Selvam Medicals", "Sri Murugan Pharmacy", "City Health Chemists"],
     "other": ["Selvam Services", "Sri Murugan Repairs", "City Home Services"],
 }
 
@@ -896,8 +1011,8 @@ def language_rule(locale: str | None) -> str:
     )
 
 
-async def gemini_text(prompt: str) -> str:
-    """Short text answer from Gemini (GEMINI_MODEL, then GEMINI_FALLBACK_MODELS), 12 s per model."""
+async def gemini_text(prompt: str, timeout: float = 12.0) -> str:
+    """Short text answer from Gemini (GEMINI_MODEL, then GEMINI_FALLBACK_MODELS), `timeout` s per model."""
     from google import genai
     client = genai.Client(api_key=os.environ["GEMINI_API_KEY"])
     models = [os.getenv("GEMINI_MODEL", "gemini-3.8-flash")] + [
@@ -905,7 +1020,7 @@ async def gemini_text(prompt: str) -> str:
     last: Exception | None = None
     for model in dict.fromkeys(models):
         try:
-            response = await asyncio.wait_for(client.aio.models.generate_content(model=model, contents=prompt), timeout=12)
+            response = await asyncio.wait_for(client.aio.models.generate_content(model=model, contents=prompt), timeout=timeout)
             if response.text:
                 return response.text
         except Exception as exc:  # overloaded, quota, timeout: try the next model

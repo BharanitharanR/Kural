@@ -13,7 +13,7 @@ from .live_token import mint_live_token
 from .mission_store import MissionStore
 from .vehicle_mission import VehicleMissionRuntime
 from .scenario_pipeline import ScenarioPipelineRuntime
-from .memory import memory
+from .memory import mask_phones, memory
 from .simulated_calls import SimulatedCalls, simulate_calls
 from .planner import build_planner, new_request_id
 from .schemas import (
@@ -37,6 +37,9 @@ from .schemas import (
     ScenarioPipelineRequest,
     ScenarioPipelineResponse,
     HelpMissionRequest,
+    MemoryFact,
+    MemoryRecall,
+    MemoryTurn,
     HelpChoiceRequest,
     HelpMissionResponse,
     HelpMissionDetailResponse,
@@ -50,7 +53,14 @@ from .schemas import (
 
 settings = get_settings()
 mission_store = MissionStore()
-help_rescue_runtime = HelpRescueRuntime(store=mission_store)
+import os as _os
+from .negotiation import gemini_search
+# MemBannk is the dialogue engine's memory; web research (Google Search via Gemini) needs a Gemini key.
+help_rescue_runtime = HelpRescueRuntime(
+    store=mission_store,
+    memory=memory if _os.getenv("KURAL_MEMORY", "1") != "0" else None,
+    search_fn=gemini_search if (_os.getenv("GEMINI_API_KEY") and _os.getenv("KURAL_RESEARCH", "1") != "0") else None,
+)
 human_api_runtime = HumanAPIMissionRuntime(store=mission_store)
 vehicle_mission_runtime = VehicleMissionRuntime(store=mission_store)
 scenario_pipeline_runtime = ScenarioPipelineRuntime()
@@ -330,6 +340,26 @@ def _call_person_response(mission) -> CallPersonResponse:
     )
 
 
+@app.post(f"{settings.api_prefix}/memory/turn")
+async def memory_turn(payload: MemoryTurn) -> dict:
+    """The web studio talks to Gemini from the browser; it saves each turn here so MemBannk sees it too."""
+    await memory.append_turn(f"web-{payload.session_id}", payload.role, mask_phones(payload.text))
+    return {"saved": True}
+
+
+@app.post(f"{settings.api_prefix}/memory/fact")
+async def memory_fact(payload: MemoryFact) -> dict:
+    """Something Kural should remember (the family's limits, Mom's medicines, ...), tagged, in MemBannk."""
+    await memory.save_fact(payload.kind, payload.text, payload.tags)
+    return {"saved": True}
+
+
+@app.post(f"{settings.api_prefix}/memory/recall")
+async def memory_recall(payload: MemoryRecall) -> dict:
+    """What Kural knows that matches the query, as short lines (POST: the query never goes in a URL)."""
+    return {"items": await memory.recall_context(payload.query, payload.limit)}
+
+
 @app.post(
     f"{settings.api_prefix}/missions/help",
     response_model=HelpMissionResponse,
@@ -341,6 +371,7 @@ async def create_help_mission(payload: HelpMissionRequest) -> HelpMissionRespons
         session_id=payload.session_id,
         location=payload.location.model_dump(exclude_none=True),
         locale=payload.locale,
+        limits={"ceiling_inr": payload.ceiling_inr, "target_inr": payload.target_inr, "allow": payload.allow},
     )
     adapter = _help_call_adapter(payload.simulate)
 
@@ -520,6 +551,7 @@ async def human_api_telephony_stream(websocket: WebSocket) -> None:
             mission_id,
             resolve_mission,
             prompt_resolver=resolve_prompt,
+            options_resolver=help_rescue_runtime.call_options,
             transcript_sink=resolve_transcript,
         )
         if bridged:

@@ -129,7 +129,8 @@ class ExotelVoiceAdapter:
             await asyncio.sleep(2)
         return "no-answer"
 
-    async def bridge(self, websocket: WebSocket, mission_id: str | None, resolve_mission=None, prompt_resolver=None, transcript_sink=None) -> str | None:
+    async def bridge(self, websocket: WebSocket, mission_id: str | None, resolve_mission=None, prompt_resolver=None, transcript_sink=None,
+                     options_resolver=None) -> str | None:
         """Bridge an answered Exotel call to Gemini Live.
 
         Exotel drops query parameters from StreamUrl, so the call is identified from Exotel's
@@ -163,9 +164,11 @@ class ExotelVoiceAdapter:
             "wss://generativelanguage.googleapis.com/ws/"
             "google.ai.generativelanguage.v1beta.GenerativeService.BidiGenerateContent"
         )
+        # Per call: calls to businesses use the extended-thinking Live model and may search the web mid-call.
+        options = (options_resolver(mission_id) if options_resolver else None) or {}
         setup = {
             "setup": {
-                "model": f"models/{self.gemini_live_model}",
+                "model": f"models/{options.get('model') or self.gemini_live_model}",
                 "generationConfig": {
                     "responseModalities": ["AUDIO"],
                     "speechConfig": {
@@ -190,6 +193,7 @@ class ExotelVoiceAdapter:
                 },
                 "inputAudioTranscription": {},
                 "outputAudioTranscription": {},
+                **({"tools": options["tools"]} if options.get("tools") else {}),
             }
         }
 

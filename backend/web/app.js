@@ -24,8 +24,8 @@ const RELATIONSHIPS = {
   son: "மகன்", daughter: "மகள்", mother: "அம்மா", father: "அப்பா", wife: "மனைவி", husband: "கணவர்",
   brother: "சகோதரர்", sister: "சகோதரி", friend: "நண்பர்", doctor: "டாக்டர்", emergency_contact: "அவசர தொடர்பு",
 };
-const CATEGORIES = ["electrician", "plumber", "mechanic", "other"];
-const CATEGORY_TA = { electrician: "எலக்ட்ரீஷியன்", plumber: "பிளம்பர்", mechanic: "மெக்கானிக்", other: "உதவிக்கு ஆள்" };
+const CATEGORIES = ["electrician", "plumber", "mechanic", "pharmacy", "other"];
+const CATEGORY_TA = { electrician: "எலக்ட்ரீஷியன்", plumber: "பிளம்பர்", mechanic: "மெக்கானிக்", pharmacy: "மருந்துக்கடை", other: "உதவிக்கு ஆள்" };
 
 // ---------- phone numbers (same rules as the app) ----------
 function normalizePhone(raw) {
@@ -58,8 +58,12 @@ function interpretYesNo(heard) {
 // ---------- tools Gemini may call (validated here; the page decides) ----------
 const S = (description) => ({ type: "STRING", description });
 const TOOLS = {
-  request_help: { doc: "Get a tradesperson to the user's home: Kural's server finds the nearest ones, reads out a shortlist, phones the chosen one and reports what they said. The page asks the user to confirm.",
-    params: { problem: S("The problem in the user's own words."), category: S("electrician, plumber, mechanic, or other.") }, required: ["problem", "category"], sensitive: true },
+  request_help: { doc: "Get a local business to help (a tradesperson, or a pharmacy for medicines): Kural's server finds the nearest ones from the live location or the home address, checks local prices and reviews online, reads out a shortlist, phones them, negotiates within the user's limit, and reports the best offer. Nothing is booked or paid. The page asks the user to confirm.",
+    params: { problem: S("What is needed, in the user's own words (for medicines: each name, strength and quantity)."), category: S("electrician, plumber, mechanic, pharmacy, or other."),
+      where: S("home = the saved home address (e.g. the mother's home); here = the device's live location. Default home."),
+      ceiling_inr: S("The most the user said they will pay, in rupees, digits only. Omit if they did not say."),
+      allow: S("Alternatives the user allowed, e.g. 'generic substitutes ok'. Omit if they did not say.") },
+    required: ["problem", "category"], optional: ["where", "ceiling_inr", "allow"], sensitive: true },
   choose_provider: { doc: "Pass on the user's pick from the shortlist Kural just read out: 1, 2, 3, auto (let Kural choose), or the shop name.",
     params: { choice: S("1, 2 or 3, auto, or the shop name as said.") }, required: ["choice"] },
   call_contact: { doc: "Have Kural's server phone a family member. check_in=yes: a wellbeing call (talk, then report what they said). check_in=no: they are in trouble somewhere (e.g. stranded with a puncture): find out where they are and send a mechanic there. The page asks the user to confirm.",
@@ -82,32 +86,40 @@ const TOOLS = {
 const SCENARIOS = {
   nri_son: {
     title: "NRI son: “Take care of my mom”",
-    who: "You are <b>Arun</b>, working in <b>Dubai</b>. Your mother lives alone in <b>Chennai</b>. Ask Kural to check on her.",
-    tryIt: ["“Kural, I'm in Dubai. Can you check on my amma in Chennai? Her name is Lakshmi.”",
-            "“Ask if she took her medicines and whether she needs anything.”",
-            "“Remind me to call her every evening at 7.”"],
+    who: "You play a son living abroad whose mother lives alone in India. Talk to Kural in your own words.",
+    tryIt: [],
     lang: "en-IN",
-    greeting: "The user picked the scenario: an NRI son abroad wants Kural to take care of his mother back home. Greet him in one short sentence in English and ask how you can help with his mother.",
+    greeting: "Greet the user in one short sentence in English and ask how you can help. Do not call any tool.",
     narration: {
-      start: "Scenario one. Arun works in Dubai. His mother lives alone in Chennai. Watch Kural take care of her. First, Arun tells Kural what he needs.",
-      user_spoke: "Kural has understood the request. Next, it needs to know who his mother is.",
-      "contact:mother": "Kural saved his mother's name. Before calling anyone, Kural always asks Arun for permission.",
-      "confirmed:call_contact": "Arun said yes. Kural now phones his mother by itself, in Tamil. Arun is not on that call. In this demo the call is simulated.",
-      "mission:done": "The call is over. Kural now tells Arun what his mother said, in his own language.",
-      "tool:create_reminder": "Kural set a daily reminder for Arun to call his mother. That is the whole flow.",
+      start: "Scenario one. A son living abroad wants Kural to look after his mother. He will talk to Kural in his own words.",
+      user_spoke: "Kural is listening to what the son needs.",
+      "contact:mother": "Kural saved his mother's details. Before calling anyone, Kural always asks the son first.",
+      "rx:shared": "The son shared the prescription. Gemini read the medicines from the photo, and Kural saved them to its memory.",
+      "help:preparing": "Kural now works out where his mother lives, checks what it remembers, and searches the web for local prices and reviews.",
+      "help:calling": "Kural is phoning a nearby pharmacy and negotiating within the son's limit. In this studio the shop is played by Gemini.",
+      "help:done": "Kural compared the offers. It tells the son the best one. Nothing is ordered without his yes.",
+      "confirmed:call_contact": "The son said yes. Kural now phones his mother by itself. The son is not on that call. Listen in.",
+      "mission:done": "The call is over. Kural now tells the son what his mother said.",
+      "tool:create_reminder": "Kural set the reminder the son asked for.",
     },
-    instructions: `SCENARIO (demo): the user is an NRI son living abroad; his mother lives alone in India. Speak to him in English (or the language he uses).
-When he asks you to check on his mother: if "mother" is not in the people list, ask her name and save her with save_contact(relationship=mother, name=...) (no phone number is needed in this demo).
-Then call call_contact(recipient=mother, purpose=<what he wants you to ask her>, check_in=yes) straight away. Do NOT ask "shall I call her?" yourself: the page asks him.
-Kural's server then phones her by itself, in Tamil. When the [Kural update] with her answer arrives, tell him clearly in English, including anything she needs.
-Then offer to remind him to call her every day (create_reminder).`,
+    // Guardrails only: the person demoing drives the conversation.
+    instructions: `GUARDRAILS for this demo:
+- Follow the user. Do only what the user asks; do not plan ahead, suggest the next step or call tools on your own.
+- Speak only English with the user, even if a name, a word or an update is in another language.
+- Never pretend to be anyone else and never put the user on a call. A call is made by Kural alone; the user is not on it.
+- To call a family member use call_contact (check_in=yes when it is to see how they are). If that person is not in the people list, ask the user for their name and save them with save_contact first (a phone number is not needed in this demo).
+- Before calling anyone the page asks the user to confirm; do not ask it yourself.
+- Never say what the other person said until the [Kural update] with the result of the call arrives; then tell the user exactly that, nothing invented.
+- Medicines or a service for his mother: request_help (category pharmacy for medicines) with where=home, the medicines with strength and quantity in "problem", and ceiling_inr / allow only if the user said them. Kural's server researches prices, calls the shops and negotiates; report its best offer exactly. Nothing is ordered or paid unless the user says so.
+- A [Kural update] may say the user shared a prescription: read the medicines back briefly and ask what they want done.`,
     steps: [
-      { label: "Hear the son's request", detail: "He asks Kural to look after his mother", done: ["user_spoke"] },
-      { label: "Know who Amma is", detail: "Her name is saved by voice", done: ["contact:mother"] },
-      { label: "Son approves the call", detail: "Kural asks before calling anyone", done: ["confirmed:call_contact"] },
-      { label: "Kural calls Amma (in Tamil)", detail: "Wellbeing check: health, medicines, needs", done: ["mission:done"], active: ["mission:calling"] },
-      { label: "Report back to the son", detail: "What she said and what she needs", done: ["mission:done"] },
-      { label: "Daily check-in", detail: "A reminder to call her every day", done: ["tool:create_reminder"] },
+      { label: "The son asks for help", detail: "In his own words", done: ["user_spoke"] },
+      { label: "Prescription shared", detail: "📎 Gemini reads the medicines from the photo; saved to MemBannk", done: ["rx:shared"] },
+      { label: "Prices & reviews near Mom", detail: "Live location → area, MemBannk, Google Search (prices, reviews, Reddit)", done: ["help:calling", "help:choosing", "help:done"], active: ["help:preparing", "help:searching"] },
+      { label: "Kural negotiates with pharmacies", detail: "Simulated shops played by Gemini; within the son's limit", done: ["help:done"], active: ["help:calling"] },
+      { label: "Best offer to the son", detail: "Nothing is ordered or paid without his yes", done: ["help:done"] },
+      { label: "Kural calls his mother", detail: "In the language she speaks; the son is not on the call", done: ["mission:done"], active: ["mission:calling"] },
+      { label: "Report back to the son", detail: "Only what she actually said", done: ["mission:done"] },
     ],
   },
   free: {
@@ -129,8 +141,9 @@ function scenarioEvent(name, note) {
   if (note) notes[name] = note;
   if (seen.has(name)) { if (note) renderPipeline(); return; }
   seen.add(name); renderPipeline();
-  const line = scenario.narration && scenario.narration[name];
-  if (line) narrate(line);
+  const clip = (narrationClips[scenarioId] || {})[name];
+  const line = clip || (scenario.narration && scenario.narration[name]);
+  if (line) narrate(line, clip ? `narration/${scenarioId}/${name.replace(/:/g, "_")}.mp3` : null);
 }
 function renderPipeline() {
   const box = $("pipeline");
@@ -146,7 +159,7 @@ function renderPipeline() {
     const note = st.done.map((e) => notes[e]).find(Boolean) || (st.active || []).map((e) => notes[e]).find(Boolean);
     const isCallStep = (st.active || []).includes("mission:calling");
     const live = isCallStep && callLines.length && cls !== ""
-      ? `<div class="callLines">${callLines.slice(-6).map((l) => `<div><b>${l.speaker === "kural" ? "Kural" : esc(people().mother?.name || "Amma")}:</b> ${esc(l.text)}</div>`).join("")}</div>` : "";
+      ? `<div class="callLines">${callLines.slice(-8).map((l) => `<div><b>${l.speaker === "kural" ? "Kural" : esc(callWith || "Them")}:</b> ${esc(l.text)}${l.en ? `<div class="gloss">${esc(l.en)}</div>` : ""}</div>`).join("")}</div>` : "";
     if (cls === "active") $("nowLine").textContent = st.label + ": " + st.detail;
     return `<li class="${cls}"><span class="dot">${done ? "✓" : ""}</span><div><div class="label">${i + 1}. ${st.label}</div><div class="detail">${st.detail}</div>${note ? `<div class="note">${esc(note)}</div>` : ""}${live}</div></li>`;
   }).join("");
@@ -157,45 +170,211 @@ function showBrief() {
   if (!scenario) { b.hidden = true; return; }
   b.hidden = false;
   $("briefWho").innerHTML = scenario.who;
-  $("briefTry").innerHTML = scenario.tryIt.map((t) => `<li>${t}</li>`).join("");
+  $("briefTry").innerHTML = scenario.tryIt.map((t) => `<li>${t}</li>`).join(""); $("briefTry").hidden = !scenario.tryIt.length;
 }
-// ---------- narrator: a separate English male voice explaining each step ----------
-let narrating = false; const narrationQueue = [];
+// ---------- narrator: a separate English male voice (Gemini "Charon", pre-made MP3s) explaining each step ----------
+// narration/lines.json holds the narrator's lines; narration/<scenario>/<event>.mp3 are made from it by generate.py.
+// A line without an MP3 falls back to the browser's own voice.
+let narrationClips = {};
+fetch("narration/lines.json").then((r) => r.json()).then((d) => { narrationClips = d.scenarios || {}; }).catch(() => {});
+let scenarioId = null;
+let narrating = false; const narrationQueue = []; let narrationAudio = null;
 function pickNarratorVoice() {
   const vs = speechSynthesis.getVoices().filter((v) => /^en/i.test(v.lang));
   const male = ["Daniel", "Alex", "Fred", "Google UK English Male", "Microsoft Guy", "Microsoft David", "Arthur", "Aaron", "Rishi", "Tom", "Oliver", "Male"];
   return male.map((n) => vs.find((v) => v.name.includes(n))).find(Boolean) || vs[0] || null;
 }
-let heldAudio = [];   // Kural's audio that arrived while the narrator was talking
-function narrate(text) {
-  if (!$("narratorToggle").checked || !("speechSynthesis" in window)) return Promise.resolve();
-  return new Promise((done) => { narrationQueue.push({ text, done }); pumpNarration(); });
+let heldAudio = [];   // Kural's audio that arrived while the narrator (or the family call) was playing
+function holdingKural() { return narrating || onCall; }
+function flushHeld() { if (holdingKural()) return; const h = heldAudio; heldAudio = []; h.forEach(play); }
+function narrate(text, url) {
+  if (!$("narratorToggle").checked) return Promise.resolve();
+  return new Promise((done) => { narrationQueue.push({ text, url, done }); pumpNarration(); });
 }
 function pumpNarration() {
   if (narrating || !narrationQueue.length) return;
-  if (kuralSpeaking()) { setTimeout(pumpNarration, 400); return; }   // never talk over Kural
+  if (kuralSpeaking() || onCall) { setTimeout(pumpNarration, 400); return; }   // never talk over Kural or the call
   const item = narrationQueue.shift();
-  const u = new SpeechSynthesisUtterance(item.text);
-  const v = pickNarratorVoice(); if (v) { u.voice = v; u.lang = v.lang; } else u.lang = "en-GB";
-  u.rate = 1.0; u.pitch = 0.85;
-  u.onend = u.onerror = () => {
-    narrating = false; item.done();
-    const h = heldAudio; heldAudio = []; h.forEach(play);    // now let Kural speak
+  narrating = true;
+  let finished = false;
+  const finish = () => {
+    if (finished) return; finished = true;
+    narrating = false; narrationAudio = null; item.done();
+    flushHeld();                                             // now let Kural speak
     setTimeout(pumpNarration, 250);
   };
-  narrating = true; speechSynthesis.speak(u);
+  const browserVoice = () => {
+    if (!("speechSynthesis" in window)) { finish(); return; }
+    const u = new SpeechSynthesisUtterance(item.text);
+    const v = pickNarratorVoice(); if (v) { u.voice = v; u.lang = v.lang; } else u.lang = "en-GB";
+    u.rate = 1.0; u.pitch = 0.85; u.onend = u.onerror = finish;
+    speechSynthesis.speak(u);
+  };
+  if (!item.url) { browserVoice(); return; }
+  const au = new Audio(item.url); narrationAudio = au;
+  au.onended = finish;
+  au.onerror = () => { if (!finished && narrationAudio === au) { narrationAudio = null; browserVoice(); } };
+  au.play().catch(() => { if (!finished && narrationAudio === au) { narrationAudio = null; browserVoice(); } });
+}
+function stopNarration() {
+  if ("speechSynthesis" in window) speechSynthesis.cancel();
+  if (narrationAudio) { narrationAudio.onended = narrationAudio.onerror = null; narrationAudio.pause(); narrationAudio = null; }
+  narrationQueue.length = 0; narrating = false;
+}
+
+// ---------- a family member's call, live: Gemini writes the conversation, Gemini voices speak it ----------
+// Studio only. No phone rings: Kural (one Gemini voice) talks with the family member (another), the lines appear as they
+// are spoken, and the result goes back to the son through the Live session.
+let onCall = false, callSrc = null, callWith = "";
+const CALL_LANGUAGE = "Tamil";   // the language the family member at home speaks
+const CALL_TEXT_MODEL = "gemini-3.8-flash";
+const CALL_VOICES = { Kural: "Kore", Them: "Gacrux" };   // "Them" = the family member being called
+const TEXT_FALLBACKS = ["gemini-3.8-flash", "gemini-4-neon", "gemini-3.7-flash", "gemini-3.5-flash", "gemini-2.5-flash"];
+async function gemini(model, body) {
+  const models = model === CALL_TEXT_MODEL ? TEXT_FALLBACKS : [model];
+  let last = "";
+  for (const m of models) {
+    const r = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/${m}:generateContent`, {
+      method: "POST", headers: { "Content-Type": "application/json", "x-goog-api-key": geminiKey() }, body: JSON.stringify(body) });
+    if (r.ok) return r.json();
+    last = `Gemini ${m} HTTP ${r.status}`;
+    if (![429, 500, 503, 404].includes(r.status)) break;
+  }
+  throw new Error(last);
+}
+
+// ---------- prescription photo: Gemini reads it; MemBannk keeps it; Kural is told ----------
+async function readPrescription(file) {
+  const b64 = await new Promise((ok, no) => { const fr = new FileReader(); fr.onload = () => ok(String(fr.result).split(",")[1]); fr.onerror = no; fr.readAsDataURL(file); });
+  log("user", "📎 Prescription photo shared");
+  scenarioEvent("rx:reading", "Reading the prescription…");
+  const ask = `Read this prescription. Reply with ONLY JSON: {"patient": "...", "doctor": "...", "date": "...", "medicines": [{"name": "...", "strength": "...", "dose": "e.g. 1-0-1", "per_day": number, "days": number or null, "quantity": number or null}], "notes": "..."}. Use only what is written; "" if unreadable.`;
+  try {
+    const r = await gemini(CALL_TEXT_MODEL, { contents: [{ parts: [{ inlineData: { mimeType: file.type || "image/jpeg", data: b64 } }, { text: ask }] }],
+      generationConfig: { responseMimeType: "application/json" } });
+    const rx = JSON.parse(r.candidates[0].content.parts.map((x) => x.text || "").join(""));
+    const meds = (rx.medicines || []).map((m) => `${m.name} ${m.strength || ""} (${m.dose || (m.per_day ? m.per_day + "/day" : "")}${m.quantity ? ", qty " + m.quantity : ""})`.replace(/\s+/g, " ").trim());
+    modelLog("←", { prescription: rx });
+    scenarioEvent("rx:shared", "Medicines: " + (meds.join("; ") || "could not read"));
+    fetch("/v1/memory/fact", { method: "POST", headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ kind: "prescription", text: `Prescription${rx.patient ? " for " + rx.patient : ""}${rx.date ? " dated " + rx.date : ""}: ${meds.join("; ")}. ${rx.notes || ""}`, tags: ["mother", "medicines", "prescription"] }) }).catch(() => {});
+    if (state === "LISTENING") update(`The user shared a prescription photo. Medicines read from it: ${meds.join("; ") || "nothing readable"}`,
+      `In English, read the medicines back briefly and ask what they would like Kural to do. Do not call any tool.`);
+  } catch (e) {
+    scenarioEvent("rx:shared", "Could not read the prescription: " + (e.message || e));
+  }
+}
+async function writeCall(name, relationship, purpose) {
+  const ask = `Write a realistic phone call in spoken ${CALL_LANGUAGE} (${CALL_LANGUAGE} script) between "Kural", a warm AI helper, and "Them": ${name}, the user's ${relationship}. Kural is calling on the user's behalf; the user is NOT on the call.
+What the user asked Kural to do on this call: "${purpose}".
+Kural says who it is and who asked it to call, then does only what the user asked, kindly and patiently. ${name} answers naturally, like a real ${relationship} would; no emergencies. Kural promises only to pass the message on; it does not promise to send anything or anyone. 6 to 10 short turns, under a minute spoken.
+Return JSON only: {"lines":[{"speaker":"Kural" or "Them","text":"the line in ${CALL_LANGUAGE}","en":"its English meaning"}],"summary_en":"2 or 3 sentences for the user: only what ${name} actually said"}`;
+  const call = { contents: [{ role: "user", parts: [{ text: ask }] }], generationConfig: { responseMimeType: "application/json", temperature: 0.9 } };
+  modelLog("→", { call_script_request: { model: CALL_TEXT_MODEL, prompt: ask } });
+  const r = await gemini(CALL_TEXT_MODEL, call);
+  const out = JSON.parse(r.candidates[0].content.parts.map((x) => x.text || "").join(""));
+  if (!out.lines?.length) throw new Error("empty call script");
+  out.lines = out.lines.filter((l) => l.text).map((l) => ({ speaker: /kural/i.test(l.speaker) ? "Kural" : "Them", ta: l.text, en: l.en || "" }));
+  modelLog("←", { call_script: out });
+  return out;
+}
+// Each line is spoken by a Gemini Live voice (Live is not limited like the TTS models): Kural in one voice, the
+// family member in another. Up to three lines are voiced at once.
+function liveSay(text, voice, lang, actor) {
+  return new Promise((resolve, reject) => {
+    const ws = new WebSocket(`${LIVE_URL}?key=${encodeURIComponent(geminiKey())}`);
+    const chunks = []; const timer = setTimeout(() => { ws.close(); reject(new Error("Live voice timed out")); }, 30000);
+    ws.onopen = () => ws.send(JSON.stringify({ setup: { model: "models/" + (store.get("model", config.live_model) || "gemini-3.8-live"),
+      generationConfig: { responseModalities: ["AUDIO"], speechConfig: { languageCode: lang, voiceConfig: { prebuiltVoiceConfig: { voiceName: voice } } } },
+      systemInstruction: { parts: [{ text: actor + " Read the user's text aloud exactly as written, word for word, and say nothing else." }] } } }));
+    ws.onmessage = async (ev) => {
+      const msg = JSON.parse(typeof ev.data === "string" ? ev.data : await ev.data.text());
+      if (msg.setupComplete) { ws.send(JSON.stringify({ realtimeInput: { text } })); return; }
+      const c = msg.serverContent || {};
+      (c.modelTurn?.parts || []).forEach((p) => { if (p.inlineData?.data) chunks.push(int16FromB64(p.inlineData.data)); });
+      if (c.turnComplete) {
+        clearTimeout(timer); ws.close();
+        const out = new Int16Array(chunks.reduce((n, c2) => n + c2.length, 0)); let o = 0;
+        chunks.forEach((c2) => { out.set(c2, o); o += c2.length; });
+        resolve(out);
+      }
+    };
+    ws.onerror = () => { clearTimeout(timer); reject(new Error("Live voice failed")); };
+  });
+}
+const CALL_LOCALES = { Tamil: "ta-IN", Hindi: "hi-IN", English: "en-IN" };
+async function voiceCall(lines) {
+  const lang = CALL_LOCALES[CALL_LANGUAGE] || "ta-IN";
+  const actors = { Kural: "You are Kural, a warm, respectful AI helper on a phone call.",
+                   Them: "You are an elderly family member on a phone call: affectionate, unhurried." };
+  const out = new Array(lines.length); let next = 0;
+  async function worker() { while (next < lines.length) { const i = next++; out[i] = await liveSay(lines[i].ta, CALL_VOICES[lines[i].speaker], lang, actors[lines[i].speaker]); } }
+  await Promise.all([worker(), worker(), worker()]);
+  return out;                                              // one 24 kHz mono PCM clip per line
+}
+function playCall(clips, lines) {
+  return new Promise((resolve) => {
+    ensureOut();
+    const gap = Math.round(0.35 * 24000);                   // a short pause between turns
+    const pcm = new Int16Array(clips.reduce((n, c) => n + c.length + gap, 0));
+    const starts = []; let o = 0;
+    clips.forEach((c) => { starts.push(o / 24000); pcm.set(c, o); o += c.length + gap; });
+    const buf = outCtx.createBuffer(1, pcm.length, 24000);
+    const ch = buf.getChannelData(0);
+    for (let i = 0; i < pcm.length; i++) ch[i] = pcm[i] / 32768;
+    const src = outCtx.createBufferSource(); src.buffer = buf; src.connect(outGain); callSrc = src;
+    // Each line appears exactly when its voice starts.
+    const timers = lines.map((l, i) => setTimeout(() => { callLines.push({ speaker: l.speaker === "Kural" ? "kural" : "them", text: l.ta, en: l.en }); renderPipeline(); }, starts[i] * 1000));
+    src.onended = () => { timers.forEach(clearTimeout); callSrc = null; resolve(src.stopped ? false : true); };
+    src.start();
+  });
+}
+async function liveCheckInCall(id, p, a) {
+  const run = scenarioId;
+  callLines = [];
+  scenarioEvent("mission:calling", `📞 Calling ${p.name} in ${CALL_LANGUAGE}… (Gemini is writing and voicing the call)`);
+  try {
+    callWith = p.name;
+    const script = await writeCall(p.name, rel(id), a.purpose);
+    const pcm = await voiceCall(script.lines);
+    if (run !== scenarioId) return;                           // the judge switched scenario meanwhile
+    while (narrating || narrationQueue.length || kuralSpeaking()) await new Promise((r) => setTimeout(r, 300));
+    onCall = true;
+    notes["mission:calling"] = `📞 On the call with ${p.name} (both voices are Gemini)`; renderPipeline();
+    const completed = await playCall(pcm, script.lines);
+    onCall = false;
+    if (!completed || run !== scenarioId) { flushHeld(); return; }
+    callLines = script.lines.map((l) => ({ speaker: l.speaker === "Kural" ? "kural" : "them", text: l.ta, en: l.en }));
+    scenarioEvent("mission:done", script.summary_en);
+    log("kural", script.summary_en);
+    flushHeld();
+    update(`Result of the call with ${p.name}: ${script.summary_en}`,
+      `Tell the user clearly in ${LANG_NAMES[convLang || (scenario && scenario.lang) || locale()] || "English"}, in two or three short sentences, exactly what ${p.name} said. Do not add anything and do not suggest a next step.`);
+  } catch (e) {
+    onCall = false; flushHeld();
+    modelLog("!", { live_call_failed: String(e.message || e), fallback: "simulated call on the server" });
+    try { await serverCall(id, p, a, true); } catch (err) { update(`The call to ${p.name} could not be made: ${err.message || err}`); }
+  }
+}
+async function serverCall(id, p, a, checkIn) {
+  // Calls from the studio are always simulated: no real phone rings, so a number is optional.
+  const s = await api("/v1/missions/call-person", { relationship: id, name: p.name, phone: p.phone || "+910000000000",
+    goal: a.purpose, locale: convLang || (scenario && scenario.lang) || locale(), call_locale: "ta-IN",
+    session_id: sessionId, check_in: checkIn, simulate: true });
+  track(s, `Calling ${p.name}`);
 }
 
 async function startScenario(id) {
-  scenario = SCENARIOS[id] || null; seen.clear();
-  Object.keys(notes).forEach((k) => delete notes[k]); callLines = []; convLang = null; lastUserTurn = { text: "", at: 0 };
-  if ("speechSynthesis" in window) { speechSynthesis.cancel(); narrationQueue.length = 0; narrating = false; }
-  if (scenario && scenario.narration && scenario.narration.start) {
-    await Promise.race([narrate(scenario.narration.start), new Promise((r) => setTimeout(r, 15000))]);
+  scenario = SCENARIOS[id] || null; scenarioId = scenario ? id : null; seen.clear();
+  Object.keys(notes).forEach((k) => delete notes[k]); callLines = []; convLang = (scenario && scenario.lang) || null; lastUserTurn = { text: "", at: 0 };
+  stopNarration();
+  if (callSrc) { callSrc.stopped = true; try { callSrc.stop(); } catch {} } onCall = false;
+  const intro = (narrationClips[id] || {}).start || (scenario && scenario.narration && scenario.narration.start);
+  if (intro) {
+    await Promise.race([narrate(intro, (narrationClips[id] || {}).start ? `narration/${id}/start.mp3` : null), new Promise((r) => setTimeout(r, 25000))]);
   }
   showBrief(); renderPipeline();
   if (!scenario) return;
-  if (id === "nri_son" && people().mother) scenarioEvent("contact:mother");
   disconnect();                                   // fresh session with this scenario's instructions
   muted = false; store.set("muted", false);
   await connect(scenario.greeting);
@@ -209,6 +388,8 @@ function detectLang(text) {
   if (/[\u0900-\u097F]/.test(text)) return "hi-IN";
   return /[a-z]/i.test(text) ? "en-IN" : null;
 }
+// Noise, static or a stray word is transcribed too: only a real sentence (3+ words) moves the pipeline.
+function realSpeech(text) { return text.trim().split(/\s+/).filter((w) => /\p{L}{2,}/u.test(w)).length >= 3; }
 function lockLanguage(text) {
   if (convLang || text.trim().split(/\s+/).length < 3) return;
   const l = detectLang(text);
@@ -237,6 +418,7 @@ After a sensitive tool, the page asks the user yes/no itself: do NOT ask "shall 
 You will get "[Kural update]" messages with progress: pass each on in one short sentence. When one lists shops and asks which, read them out (number, name, distance) and then call choose_provider with the user's answer ("rendu"/"second" -> 2, a name -> that name, "neengale paathukonga"/"you choose" -> auto).
 Never say someone was called, is coming or was messaged unless a [Kural update] says so. If you did not understand, ask again.
 Setting up by voice: "My son is Bharani, number 98765 43210" -> save_contact; read the name and number back first. "என் வீடு …" -> set_home_address. "Mute" -> set_setting(mute, on).
+${remembered.length ? "\nWHAT KURAL REMEMBERS (MemBannk, earlier conversations and jobs; use only if relevant, never invent beyond it):\n" + remembered.map((r) => "- " + r).join("\n") : ""}
 ${scenario && scenario.instructions ? "\n" + scenario.instructions : ""}`;
 }
 
@@ -248,7 +430,8 @@ function setupMessage(model) {
   });
   return { setup: {
     model: model.startsWith("models/") ? model : "models/" + model,
-    generationConfig: { responseModalities: ["AUDIO"] },
+    generationConfig: { responseModalities: ["AUDIO"],
+      ...(convLang ? { speechConfig: { languageCode: convLang } } : {}) },   // Kural's voice stays in this language
     systemInstruction: { parts: [{ text: prompt() }] },
     tools: [{ functionDeclarations: decls }],
     inputAudioTranscription: {}, outputAudioTranscription: {},
@@ -303,7 +486,7 @@ async function startMic() {
     if (!ws || ws.readyState !== 1 || state !== "LISTENING" || muted) return;
     // While Kural asks for a yes/no, its own words must never be heard as the user's answer.
     if (pending && kuralSpeaking()) return;
-    if (narrating) return;                     // the narrator is not the user
+    if (holdingKural()) return;                // the narrator and the family call are not the user
     send({ realtimeInput: { audio: { mimeType: "audio/pcm;rate=16000", data: b64FromInt16(e.data) } } });
   };
   src.connect(micAnalyser); src.connect(micNode);
@@ -320,7 +503,7 @@ function ensureOut() {
   outGain.connect(outAnalyser); outAnalyser.connect(outCtx.destination);
 }
 function play(b64) {
-  if (narrating) { heldAudio.push(b64); return; }
+  if (holdingKural()) { heldAudio.push(b64); return; }
   ensureOut();
   const pcm = int16FromB64(b64);
   const buf = outCtx.createBuffer(1, pcm.length, 24000);
@@ -364,11 +547,27 @@ function update(text, instruction) {
 }
 function touch() { lastActivity = Date.now(); }
 
+// ---------- MemBannk: every turn is saved; what Kural remembers goes into the prompt ----------
+let remembered = [];
+function rememberTurn(role, text) {
+  if (!text || !text.trim()) return;
+  fetch("/v1/memory/turn", { method: "POST", headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ session_id: sessionId, role, text: text.trim().slice(0, 4000) }) }).catch(() => {});
+}
+async function recallMemory() {
+  try {
+    const q = "family mother medicines prescription limits pharmacy shops prices recent jobs " + (scenario ? scenario.title : "");
+    const r = await Promise.race([api("/v1/memory/recall", { query: q, limit: 6 }), new Promise((_, no) => setTimeout(() => no(new Error("slow")), 3000))]);
+    remembered = (r.items || []).slice(0, 6);
+  } catch { remembered = []; }
+}
+
 async function connect(greeting) {
   if (state !== "OFF" || muted) return;
   const key = geminiKey();
   if (!key) { showKeyScreen(); return; }
   setState("CONNECTING");
+  await recallMemory();
   try { if (!micCtx) await startMic(); ensureOut(); await outCtx.resume(); }
   catch (e) { setState("OFF"); status("Microphone permission is needed. Allow it and tap the wave."); return; }
   // Each session only touches itself: a late "closed" from a previous session (e.g. after switching
@@ -426,10 +625,11 @@ async function handle(msg, greeting) {
       if (userText.trim()) {
         lastUserTurn = { text: userText.trim(), at: Date.now() };
         lockLanguage(userText);
-        scenarioEvent("user_spoke", "You: “" + userText.trim().slice(0, 90) + "”");
+        if (realSpeech(userText)) scenarioEvent("user_spoke", "You: “" + userText.trim().slice(0, 90) + "”");
         modelLog("←", { heard_user_say: userText.trim() });
       }
       if (kuralText.trim()) modelLog("←", { kural_said: kuralText.trim() });
+      rememberTurn("user", userText); rememberTurn("kural", kuralText);
       log("user", userText); log("kural", kuralText); userText = ""; kuralText = "";
     }
   }
@@ -482,7 +682,7 @@ function confirmationText(name, a) {
 
 // Checks that must pass before asking the user anything (returns a message to say, or null).
 function precheck(name, a) {
-  if (name === "request_help" && !homeAddress()) return "முதல்ல உங்க வீட்டு முகவரியை சொல்லுங்க: “என் வீடு …, area, city”.";
+  if (name === "request_help" && (a.where || "home").toLowerCase() !== "here" && !homeAddress()) return "முதல்ல உங்க வீட்டு முகவரியை சொல்லுங்க: “என் வீடு …, area, city”.";
   if (name === "save_contact" && a.phone && !normalizePhone(a.phone)) return "நம்பர் சரியா கேட்கல. ஒவ்வொரு எண்ணா மறுபடி சொல்லுங்க.";
   if (name === "set_home_address" && a.address.trim().length < 5) return "முகவரி சரியா கேட்கல. Area, ஊர் சொல்லுங்க.";
   if (name === "set_setting" && (a.setting || "").toLowerCase() !== "mute") return "Only mute can be changed by voice here.";
@@ -493,7 +693,7 @@ async function onToolCall(calls) {
   if (userText.trim()) {
     lastUserTurn = { text: userText.trim(), at: Date.now() };
     lockLanguage(userText);
-    scenarioEvent("user_spoke", "You: “" + userText.trim().slice(0, 90) + "”");
+    if (realSpeech(userText)) scenarioEvent("user_spoke", "You: “" + userText.trim().slice(0, 90) + "”");
   }
   touch(); log("user", userText); userText = "";
   if (pending) { respond(calls.map((c) => ({ id: c.id, name: c.name, response: { error: "busy: waiting for the user's yes or no" } }))); return; }
@@ -508,7 +708,7 @@ async function onToolCall(calls) {
       if (pending) { results.push({ id: call.id, name: call.name, response: { error: "one thing at a time: ask again after the user answers" } }); continue; }
       // The user may already have said yes to Kural's own question just before this ("yes, please call her").
       const prior = lastUserTurn;
-      if (Date.now() - prior.at < 25000 && prior.text.split(/\s+/).length <= 8 && interpretYesNo(prior.text) === "YES") {
+      if (Date.now() - prior.at < 25000 && prior.text.split(/\s+/).length <= 5 && interpretYesNo(prior.text) === "YES") {
         lastUserTurn = { text: "", at: 0 };
         scenarioEvent("confirmed:" + call.name, "You said: “" + prior.text + "”");
         results.push({ id: call.id, name: call.name, response: await run(call.name, a) });
@@ -554,16 +754,23 @@ async function run(name, a) {
       case "set_setting": setMuted(a.value.toLowerCase() === "on"); return { result: a.value.toLowerCase() === "on" ? "muted; the mic turns off now" : "unmuted" };
       case "request_help": {
         const category = CATEGORIES.includes(a.category.toLowerCase()) ? a.category.toLowerCase() : "other";
-        const s = await api("/v1/missions/help", { problem: a.problem, category, location: { address: homeAddress() }, locale: convLang || locale(), session_id: sessionId, simulate: true });
-        track(s, `${CATEGORY_TA[category]} தேடல்`); return { result: "searching for help near home; updates will follow" };
+        // Where: the saved home (e.g. the mother's) or this device's live location. Kural's server turns it into an
+        // area for price research and nearby shops.
+        const here = (a.where || "").toLowerCase() === "here" || !homeAddress();
+        const geo = here ? await liveLocation() : null;
+        const location = geo ? { ...geo, address: homeAddress() || undefined } : { address: homeAddress(), source: "home" };
+        if (!location.address && location.lat == null) return { error: "no location: allow location in the browser, or say the home address first" };
+        const ceiling = parseInt(String(a.ceiling_inr || "").replace(/\D/g, ""), 10);
+        const s = await api("/v1/missions/help", { problem: a.problem, category, location, locale: convLang || locale(), session_id: sessionId,
+          simulate: true, ceiling_inr: Number.isFinite(ceiling) ? ceiling : undefined, allow: a.allow || undefined });
+        track(s, `${category === "pharmacy" ? "Pharmacy order" : CATEGORY_TA[category] + " தேடல்"}`, "help");
+        return { result: `Kural's server is now finding ${category === "pharmacy" ? "pharmacies" : category + "s"} near ${geo ? "the live location" : "home"}, checking prices and reviews, and will negotiate. Tell the user that in one sentence, then wait for the [Kural update]. Do not invent prices or shops.` };
       }
       case "call_contact": { const id = a.recipient.toLowerCase(); const p = people()[id];
-        // Calls from the studio are always simulated: no real phone rings, so a number is optional.
-        const s = await api("/v1/missions/call-person", { relationship: id, name: p.name, phone: p.phone || "+910000000000",
-          goal: a.purpose, locale: convLang || (scenario && scenario.lang) || locale(), call_locale: "ta-IN",
-          session_id: sessionId, check_in: (a.check_in || "").toLowerCase().startsWith("y"), simulate: true });
-        track(s, `Calling ${p.name}`);
-        return { result: `Kural's server is now phoning ${p.name} by itself. The user is NOT on this call. Tell the user only that you are calling ${p.name} now and will tell them what she says; then wait for the [Kural update]. Do not describe the call.` }; }
+        const checkIn = (a.check_in || "").toLowerCase().startsWith("y");
+        if (checkIn && scenario) liveCheckInCall(id, p, a);   // a live Gemini conversation (not awaited)
+        else await serverCall(id, p, a, checkIn);
+        return { result: `Kural is now phoning ${p.name} by itself. The user is NOT on this call. Tell the user only that you are calling ${p.name} now and will tell them what she says; then wait for the [Kural update]. Do not describe the call.` }; }
       case "choose_provider": {
         if (!mission || mission.status !== "choosing") return { error: "nothing to choose right now" };
         const s = await api(`/v1/missions/${encodeURIComponent(mission.mission_id)}/choice`, { choice: a.choice });
@@ -601,7 +808,15 @@ async function api(path, body) {
   if (!r.ok) throw new Error(`server ${r.status}: ${(await r.text()).slice(0, 160)}`);
   return r.json();
 }
-function track(s, title) { missionTitle = title; lastSpoken = null; applyMission(s); clearInterval(missionTimer); missionTimer = setInterval(poll, 3000); }
+let missionKind = "call";
+function track(s, title, kind) { missionTitle = title; missionKind = kind || "call"; lastSpoken = null; applyMission(s); clearInterval(missionTimer); missionTimer = setInterval(poll, 3000); }
+// The device's live location (browser permission), or null. Coordinates go in the request body, never a URL.
+function liveLocation() {
+  if (!navigator.geolocation) return Promise.resolve(null);
+  return new Promise((resolve) => navigator.geolocation.getCurrentPosition(
+    (p) => resolve({ lat: p.coords.latitude, lng: p.coords.longitude, accuracy_m: Math.round(p.coords.accuracy), captured_at: new Date(p.timestamp).toISOString(), source: "browser" }),
+    () => resolve(null), { enableHighAccuracy: true, timeout: 8000, maximumAge: 60000 }));
+}
 async function poll() {
   if (!mission) return;
   try { applyMission(await api(`/v1/missions/${encodeURIComponent(mission.mission_id)}`)); } catch {}
@@ -610,7 +825,7 @@ function applyMission(s) {
   mission = s; renderMission();
   const finished = s.status === "done" || s.status === "failed";
   callLines = s.transcript || [];
-  scenarioEvent("mission:" + s.status, finished ? s.result_summary : null);
+  scenarioEvent((missionKind === "help" ? "help:" : "mission:") + s.status, finished ? s.result_summary : (s.steps || []).slice(-1)[0]?.text);
   renderPipeline();
   if (finished) clearInterval(missionTimer);
   // Only the outcome (or a shortlist to choose from) goes to the model. In-between steps are shown on screen only,
@@ -622,7 +837,7 @@ function applyMission(s) {
     else update(`Result of the call: ${say}`);
   }
 }
-const STATE_TA = { searching: "தேடறேன்…", calling: "Call பண்றேன்…", messaging: "WhatsApp அனுப்பறேன்…", waiting: "பதிலுக்கு காத்திருக்கேன்…", choosing: "எதை கூப்பிடட்டும்?", done: "முடிஞ்சது ✓", failed: "முடியல" };
+const STATE_TA = { preparing: "விலை, review பாக்கறேன்…", searching: "தேடறேன்…", calling: "Call பண்றேன்…", messaging: "WhatsApp அனுப்பறேன்…", waiting: "பதிலுக்கு காத்திருக்கேன்…", choosing: "எதை கூப்பிடட்டும்?", done: "முடிஞ்சது ✓", failed: "முடியல" };
 function renderMission() {
   const el = $("missionCard");
   if (!mission) { el.hidden = true; return; }
@@ -762,3 +977,5 @@ idleTimer = setInterval(() => { if (state === "LISTENING" && !pending && !kuralS
   // Browsers only allow the mic and sound after a tap, so Kural always starts from this button.
   if (geminiKey()) { $("keyInput").placeholder = "Saved key will be used (or paste a new one)"; $("rememberKey").checked = true; }
 })();
+
+$("rxFile")?.addEventListener("change", (e) => { const f = e.target.files?.[0]; if (f) readPrescription(f); e.target.value = ""; });
