@@ -19,6 +19,8 @@ class PlanRequest(BaseModel):
     relationships: dict[str, str] = Field(default_factory=dict)
     available_tools: list[ActionName] | None = None
     locale: str = Field(default="en-IN", max_length=24)
+    # Optional device context, e.g. {"now": "2026-11-29T07:00:00+05:30"} so relative times can be resolved.
+    context: dict[str, Any] | None = None
 
 
 class PlannedAction(BaseModel):

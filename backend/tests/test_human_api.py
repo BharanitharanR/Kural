@@ -1,6 +1,6 @@
 import asyncio
 
-from backend.app.human_api import HumanAPIMissionRuntime
+from app.human_api import HumanAPIMissionRuntime
 
 
 def test_mock_human_api_call_reaches_approval():
