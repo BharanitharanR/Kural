@@ -403,7 +403,9 @@ async def human_api_telephony_stream(websocket: WebSocket) -> None:
         )
         if bridged:
             try:
-                completed = human_api_runtime.get(bridged)\n                completed.status = "CALL_COMPLETED"\n                human_api_runtime._persist(completed)
+                completed = human_api_runtime.update_result_from_transcript(bridged)
+                completed.status = "CALL_COMPLETED"
+                human_api_runtime._persist(completed)
             except ValueError:
                 pass
     except WebSocketDisconnect:
