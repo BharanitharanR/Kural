@@ -324,7 +324,7 @@ class HelpRescueRuntime:
             logger.warning("Could not understand the person call (%s); using location rules", type(exc).__name__)
             return None
 
-    async def summarize_provider_call(self, mission, provider_name: str, start: int, what: str) -> str:
+    async def summarize_provider_call(self, mission, provider_name: str, start: int, what: str, check_in: bool = False) -> str:
         """One short sentence, in the user's language, of what the provider actually said on the call
         (can they come, when, how much). Falls back to quoting them if Gemini is unavailable."""
         await asyncio.sleep(float(os.getenv("HELP_TRANSCRIPT_SETTLE_S", "1.5")))  # last words arrive after hang-up
@@ -344,8 +344,11 @@ class HelpRescueRuntime:
         prompt = (
             f"A phone call between Kural (an AI voice operating system calling for an elderly user) and {provider_name} about {what}.\n"
             f"Transcript:\n{convo}\n\n"
-            f"Write ONE short sentence in {lang} for the user saying whether {provider_name} can come, when, and the "
-            f"charge, using only what {provider_name} actually said. Leave out anything not said. Plain text only."
+            + (f"Write ONE or TWO short sentences in {lang} for the user: how {provider_name} is and anything they "
+               f"need or asked for, using only what {provider_name} actually said. Plain text only."
+               if check_in else
+               f"Write ONE short sentence in {lang} for the user saying whether {provider_name} can come, when, and the "
+               f"charge, using only what {provider_name} actually said. Leave out anything not said. Plain text only.")
         )
         try:
             summary = (await self.summarize_text(prompt) or "").strip().strip('"')
@@ -824,7 +827,7 @@ class HelpRescueRuntime:
             if mission.check_in:
                 # A wellbeing call: report what they said; nothing is dispatched.
                 summary = await self.summarize_provider_call(
-                    mission, mission.name, 0, f"a wellbeing check-in ({mission.goal})")
+                    mission, mission.name, 0, f"a wellbeing check-in ({mission.goal})", check_in=True)
                 mission.status = "done"
                 mission.result_summary = summary
                 mission.add_step(f"{mission.name} said: {summary}", spoken=summary)

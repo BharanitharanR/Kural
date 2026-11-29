@@ -299,6 +299,7 @@ async def simulate_shop_call(text_fn: TextFn, kural_prompt: str, provider_name: 
 <<<
 {kural_prompt}
 >>>
+Kural always introduces itself as "Kural, an AI voice operating system" (never an assistant or helper).
 The other side is {provider_name}, a small {category} business in India: busy, friendly but commercial. They quote a
 realistic local price a bit above fair, push back once or twice when Kural bargains, may suggest a brand or substitute,
 and end with a clear final offer (or say they cannot help). Use the language the instructions say. 8 to 14 short turns.
@@ -317,6 +318,7 @@ async def simulate_person_call(text_fn: TextFn, kural_prompt: str, name: str, re
 <<<
 {kural_prompt}
 >>>
+Kural always introduces itself as "Kural, an AI voice operating system" (never an assistant or helper).
 The other side is {name}, the user's {relationship}, in India. They answer naturally and specifically, like a real
 {relationship} would (if the instructions are about finding where they are, they describe the place with landmarks).
 Use the language the instructions say. 6 to 10 short turns; end politely.
