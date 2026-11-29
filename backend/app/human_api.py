@@ -1,9 +1,12 @@
 from __future__ import annotations
 
 import asyncio
-from dataclasses import dataclass
+import re
+from dataclasses import asdict, dataclass
 from datetime import datetime, timezone
 from uuid import uuid4
+
+from .mission_store import MissionStore
 
 
 @dataclass
@@ -24,6 +27,7 @@ class Mission:
     transcript: list[dict]
     approval_required: bool = True
     approved: bool = False
+    session_id: str | None = None
 
 
 class HumanAPIMissionRuntime:
@@ -33,8 +37,9 @@ class HumanAPIMissionRuntime:
     discover -> call -> converse -> extract -> await approval -> confirm.
     """
 
-    def __init__(self) -> None:
+    def __init__(self, store: MissionStore | None = None) -> None:
         self._missions: dict[str, Mission] = {}
+        self.store = store or MissionStore()
         self._providers = [
             MockProvider(
                 provider_id="mechanic-demo-001",
@@ -43,7 +48,7 @@ class HumanAPIMissionRuntime:
             )
         ]
 
-    def create(self, goal: str) -> Mission:
+    def create(self, goal: str, session_id: str | None = None) -> Mission:
         mission_id = str(uuid4())
         provider = self._providers[0]
         mission = Mission(
@@ -53,16 +58,20 @@ class HumanAPIMissionRuntime:
             provider=provider,
             result={},
             transcript=[],
+            session_id=session_id,
         )
         self._missions[mission_id] = mission
+        self._persist(mission)
         return mission
 
     async def run_mock_call(self, mission_id: str) -> Mission:
         mission = self._get(mission_id)
         mission.status = "CONTACTING_PROVIDER"
+        self._persist(mission)
         await asyncio.sleep(0.05)
 
         mission.status = "CONVERSATION"
+        self._persist(mission)
         mission.transcript.extend(
             [
                 {
@@ -95,6 +104,7 @@ class HumanAPIMissionRuntime:
 
         await asyncio.sleep(0.05)
         mission.status = "RESULT_EXTRACTED"
+        self._persist(mission)
         mission.result = {
             "availability": "18:00",
             "home_visit": True,
@@ -105,6 +115,7 @@ class HumanAPIMissionRuntime:
         }
 
         mission.status = "AWAITING_APPROVAL"
+        self._persist(mission)
         return mission
 
     async def approve(self, mission_id: str) -> Mission:
@@ -114,6 +125,7 @@ class HumanAPIMissionRuntime:
 
         mission.approved = True
         mission.status = "COMMITTING"
+        self._persist(mission)
         await asyncio.sleep(0.05)
 
         mission.transcript.extend(
@@ -131,17 +143,83 @@ class HumanAPIMissionRuntime:
             ]
         )
         mission.status = "COMMITTED"
-        return mission
+        self._persist(mission)
 
     def find_by_call_sid(self, call_sid: str) -> str | None:
-        """The mission whose outbound call has this Exotel CallSid, if any."""
+        """Find the mission whose outbound call has this Exotel CallSid."""
         for mission in self._missions.values():
             if (mission.result or {}).get("call_sid") == call_sid:
                 return mission.mission_id
+        row = self.store.find_by_call_sid(call_sid)
+        if row and row["mission_type"] == "human_api":
+            self._missions[row["mission_id"]] = self._from_snapshot(row["snapshot"])
+            return row["mission_id"]
         return None
 
+    def update_result_from_transcript(self, mission_id: str) -> Mission:
+        mission = self.get(mission_id)
+        text = " ".join(item.get("text", "") for item in mission.transcript)
+        result = dict(mission.result)
+
+        time_match = re.search(r"\b(\d{1,2})(?::(\d{2}))?\s*(AM|PM|am|pm)\b", text)
+        if time_match:
+            hour = int(time_match.group(1))
+            minute = time_match.group(2) or "00"
+            meridiem = time_match.group(3).upper()
+            result["availability"] = f"{hour:02d}:{minute} {meridiem}"
+        else:
+            hindi_times = {"छह": "18:00", "सात": "19:00", "आठ": "20:00", "पाँच": "17:00", "पांच": "17:00"}
+            for word, value in hindi_times.items():
+                if word in text and "बजे" in text:
+                    result["availability"] = value
+                    break
+
+        charge_match = re.search(r"(?:₹|Rs\.?|INR)\s*(\d{2,6})|\b(\d{2,6})\s*(?:rupees|रुपये|रुपए)", text, re.I)
+        if charge_match:
+            result["visit_charge_inr"] = int(charge_match.group(1) or charge_match.group(2))
+        elif "दो सौ" in text or "दो सौ रुपये" in text:
+            result["visit_charge_inr"] = 200
+
+        if result.get("availability") or result.get("visit_charge_inr") is not None:
+            result["provider_name"] = mission.provider.name
+            mission.result = result
+            self._persist(mission)
+        return mission
+
     def get(self, mission_id: str) -> Mission:
+        if mission_id not in self._missions:
+            row = self.store.get(mission_id)
+            if row and row["mission_type"] == "human_api":
+                self._missions[mission_id] = self._from_snapshot(row["snapshot"])
         return self._get(mission_id)
+
+    def find_active(self, session_id: str) -> Mission | None:
+        row = self.store.active_for_session(session_id)
+        if not row:
+            return None
+        try:
+            return self.get(row["mission_id"])
+        except ValueError:
+            return None
+
+    def _persist(self, mission: Mission) -> None:
+        self.store.save(
+            mission.mission_id, "human_api", mission.status, asdict(mission), mission.session_id
+        )
+
+    @staticmethod
+    def _from_snapshot(data: dict) -> Mission:
+        return Mission(
+            mission_id=data["mission_id"],
+            status=data["status"],
+            goal=data["goal"],
+            provider=MockProvider(**data["provider"]),
+            result=data.get("result", {}),
+            transcript=data.get("transcript", []),
+            approval_required=data.get("approval_required", True),
+            approved=data.get("approved", False),
+            session_id=data.get("session_id"),
+        )
 
     def _get(self, mission_id: str) -> Mission:
         try:
@@ -149,5 +227,3 @@ class HumanAPIMissionRuntime:
         except KeyError as exc:
             raise ValueError(f"Mission not found: {mission_id}") from exc
 
-
-human_api_runtime = HumanAPIMissionRuntime()
