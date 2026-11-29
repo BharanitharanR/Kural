@@ -21,8 +21,8 @@ def test_human_api_mission_survives_runtime_restart(tmp_path):
     assert recovered.result["visit_charge_inr"] == 200
 
 
-def test_mission_context_resolves_follow_up():
-    store = MissionStore(":memory:")
+def test_mission_context_resolves_follow_up(tmp_path):
+    store = MissionStore(str(tmp_path / "context.db"))
     runtime = HumanAPIMissionRuntime(store=store)
     mission = runtime.create("Find a mechanic", session_id="session-2")
     result = asyncio.run(runtime.run_mock_call(mission.mission_id))
