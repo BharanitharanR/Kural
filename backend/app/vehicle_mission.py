@@ -96,7 +96,7 @@ class VehicleMissionRuntime:
             {
                 "speaker": "kural",
                 "text": (
-                    "Hello, I'm Kural, an AI assistant calling on behalf of the owner. "
+                    "Hello, I'm Kural, an AI voice operating system calling on behalf of the owner. "
                     f"{summary}"
                 ),
             },

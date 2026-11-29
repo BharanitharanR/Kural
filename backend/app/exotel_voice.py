@@ -181,8 +181,8 @@ class ExotelVoiceAdapter:
                     "parts": [{
                         "text": (
                             prompt_resolver(mission_id) if prompt_resolver else (
-                                "You are Kural, an AI assistant calling on behalf of the user. "
-                                "Start by greeting the person and explain that you are an AI assistant. "
+                                "You are Kural, an AI voice operating system, calling on behalf of the user. "
+                                "Start by greeting the person and explain that you are Kural, an AI voice operating system. "
                                 "LANGUAGE: reply in the language the other person is speaking (Indian languages or English; "
                                 "never another foreign language because a noisy reply sounded like one). "
                                 "Keep responses short and conversational. Never claim that a booking or payment "

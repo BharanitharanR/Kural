@@ -526,8 +526,8 @@ async def human_api_telephony_stream(websocket: WebSocket) -> None:
             return help_rescue_runtime.get_voice_prompt(resolved_mission_id)
         except ValueError:
             return (
-                "You are Kural, an AI assistant calling on behalf of the user. "
-                "Start by greeting the person and explain that you are an AI assistant. "
+                "You are Kural, an AI voice operating system, calling on behalf of the user. "
+                "Start by greeting the person and explain that you are Kural, an AI voice operating system. "
                 "Reply in the language the other person is speaking. Keep responses short and conversational."
             )
 

@@ -197,7 +197,7 @@ Kural calls.
 
 For example:
 
-> **"Namaste, I'm Kural, an AI assistant calling on behalf of Bharani. His bike isn't starting. Can you come to his home today?"**
+> **"Namaste, I'm Kural, an AI voice operating system calling on behalf of Bharani. His bike isn't starting. Can you come to his home today?"**
 
 The mechanic responds naturally.
 
@@ -435,7 +435,7 @@ VERIFIED
 
 A mission can also fail, expire, or be cancelled.
 
-This gives Kural something traditional voice assistants lack:
+This gives Kural, a voice operating system, something traditional voice assistants lack:
 
 **persistent responsibility for the task.**
 
@@ -466,7 +466,7 @@ The Human API layer can use:
 - Kural-to-Kural communication
 - other available channels
 
-Kural must identify itself as an AI assistant when interacting with people.
+Kural must identify itself as an AI voice operating system when interacting with people.
 
 It does not secretly impersonate the user.
 

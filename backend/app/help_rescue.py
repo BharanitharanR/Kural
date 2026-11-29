@@ -340,7 +340,7 @@ class HelpRescueRuntime:
                     "Hindi": f"{provider_name} ने फ़ोन उठाया, पर कुछ नहीं कहा."}.get(lang, f"{provider_name} answered but said nothing.")
         convo = "\n".join(f"{'Kural' if who == 'kural' else provider_name}: {text.strip()}" for who, text in turns if text.strip())
         prompt = (
-            f"A phone call between Kural (an AI assistant calling for an elderly user) and {provider_name} about {what}.\n"
+            f"A phone call between Kural (an AI voice operating system calling for an elderly user) and {provider_name} about {what}.\n"
             f"Transcript:\n{convo}\n\n"
             f"Write ONE short sentence in {lang} for the user saying whether {provider_name} can come, when, and the "
             f"charge, using only what {provider_name} actually said. Leave out anything not said. Plain text only."
@@ -617,10 +617,10 @@ class HelpRescueRuntime:
                                                mission.known, mission.offers, f"{location} (area: {near})",
                                                language_rule(mission.locale))
         return (
-            f"You are Kural calling {provider.name} on behalf of a user who needs help. "
+            f"You are Kural, an AI voice operating system, calling {provider.name} on behalf of a user who needs help. "
             f"Problem: {mission.problem}. Service category: {mission.category}. "
             f"Location: {location}. "
-            "Tell the provider you are an AI assistant calling on behalf of the user. "
+            "Tell the provider you are Kural, an AI voice operating system calling on behalf of the user. "
             "Ask whether they can come to the location, their earliest ETA, and the visit/service charge. "
             "Do not book, promise payment, or claim confirmation. "
             "Keep the conversation short. "
@@ -631,7 +631,7 @@ class HelpRescueRuntime:
     def voice_prompt_for_person(self, mission: CallPersonMission) -> str:
         if mission.check_in:
             return (
-                f"You are Kural, a warm AI assistant, calling {mission.name}, the user's {mission.relationship}, on behalf "
+                f"You are Kural, a warm AI voice operating system, calling {mission.name}, the user's {mission.relationship}, on behalf "
                 f"of the family. Why: {mission.goal}. Greet them respectfully, say who asked you to call, and check on them: "
                 "how they are feeling, whether they have eaten and taken their medicines, and whether they need anything "
                 "(groceries, a doctor, a repair, someone to visit). Listen patiently and repeat back anything they need. "
@@ -639,9 +639,9 @@ class HelpRescueRuntime:
                 + language_rule(mission.call_locale or mission.locale)
             )
         return (
-            f"You are Kural calling {mission.name}, the user's {mission.relationship}. "
+            f"You are Kural, an AI voice operating system, calling {mission.name}, the user's {mission.relationship}. "
             f"Goal: {mission.goal}. The person may be stranded and may have no internet. "
-            "Explain that you are an AI assistant calling on behalf of the family. "
+            "Explain that you are Kural, an AI voice operating system calling on behalf of the family. "
             "First understand the problem. Then ask for their location using landmarks, "
             "road/highway name, nearby town, direction of travel, and any other useful clues. "
             "Repeat the location back for confirmation. Do not invent a location. "
@@ -746,7 +746,7 @@ class HelpRescueRuntime:
                         await self.adiyan.send(
                             provider.phone,
                             (
-                                f"Hi, this is Kural, an AI assistant helping someone with {mission.problem}. "
+                                f"Hi, this is Kural, an AI voice operating system, helping someone with {mission.problem}. "
                                 f"Can you help today? Please reply with your availability and visit charge."
                             ),
                             {"mission_id": mission.mission_id, "category": mission.category},
@@ -878,7 +878,7 @@ class HelpRescueRuntime:
                 transcript_start = len(mission.transcript)
                 # This call is to the mechanic, not to the family member: give it its own instructions.
                 mission.active_prompt = (
-                    f"You are Kural, an AI assistant, calling {provider.name}, a mechanic / tyre shop. You are NOT "
+                    f"You are Kural, an AI voice operating system, calling {provider.name}, a mechanic / tyre shop. You are NOT "
                     f"talking to {mission.name}; you are calling on behalf of {mission.name}'s family. "
                     f"{mission.name} is stranded near {geo.get('address', description)} ({mission.goal}). "
                     f"In {mission.name}'s own words: \"{description}\". "

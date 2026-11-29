@@ -217,7 +217,7 @@ def test_rescue_mechanic_call_gets_its_own_instructions(monkeypatch):
     m = rt.create_call_person("son", "Bharani", "+919800000001", "tyre puncture", "ta-IN")
     asyncio.run(rt.run_call_person(m.mission_id, Exotel(rt)))
     assert len(prompts_seen) == 2
-    assert "You are Kural calling Bharani" in prompts_seen[0]
+    assert "You are Kural, an AI voice operating system, calling Bharani" in prompts_seen[0]
     assert "Never say you have already told anyone" in prompts_seen[0]
     assert "calling Selvam Tyres" in prompts_seen[1] and "NOT talking to Bharani" in prompts_seen[1]
     assert "Start in Tamil" in prompts_seen[1]

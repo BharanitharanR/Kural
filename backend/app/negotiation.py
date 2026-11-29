@@ -137,7 +137,7 @@ async def gemini_search(prompt: str) -> tuple[str, list[dict[str, str]]]:
 def research_prompt(category: str, need: str, area: str, shops: list[dict[str, Any]], known: list[str]) -> str:
     hints = TRADE_HINTS.get(category, TRADE_HINTS["other"])
     shop_lines = "\n".join(f"- {s['name']}" + (f" ({s['rating']}★ on Google)" if s.get("rating") else "") for s in shops[:4]) or "- (none yet)"
-    return f"""You are preparing Kural, an AI assistant, to phone {category} businesses for a family in {area}, India. Today is {date.today().isoformat()}.
+    return f"""You are preparing Kural, an AI voice operating system, to phone {category} businesses for a family in {area}, India. Today is {date.today().isoformat()}.
 What is needed: {need}
 Shops Kural may call:
 {shop_lines}
@@ -178,7 +178,7 @@ def fallback_brief(category: str, need: str, limits: dict[str, Any]) -> dict[str
 
 async def build_brief(text_fn: TextFn, category: str, need: str, area: str, research_sheet: dict[str, Any] | None,
                       known: list[str], limits: dict[str, Any]) -> dict[str, Any]:
-    prompt = f"""Write the call brief Kural (an AI assistant) will follow when it phones a {category} business for a family in {area}.
+    prompt = f"""Write the call brief Kural (an AI voice operating system) will follow when it phones a {category} business for a family in {area}.
 The job, in the family's words: {need}
 The family's own limits (always win over anything else): {json.dumps(limits, ensure_ascii=False) or '{}'}
 Research (web search + general knowledge): {json.dumps(research_sheet or {}, ensure_ascii=False)[:6000]}
@@ -217,7 +217,7 @@ def dialogue_prompt(provider_name: str, category: str, brief: dict[str, Any], re
                     if s.get("name", "").lower() in provider_name.lower() or provider_name.lower() in s.get("name", "").lower()]
     target, ceiling = brief.get("target_inr"), brief.get("ceiling_inr")
     rs = research_sheet or {}
-    return f"""You are Kural, an AI assistant, on a phone call with {provider_name} (a {category}) for a customer.
+    return f"""You are Kural, an AI voice operating system, on a phone call with {provider_name} (a {category}) for a customer.
 CALL BRIEF:
 - Need: {brief.get('need')}
 - Location to share: {location_text} (share the exact address only if they need to come)
@@ -235,7 +235,7 @@ WHAT YOU KNOW (use only these facts; never invent a price, quote, review or comp
 - Quotes from other shops on this job: {_lines(leverage) if leverage else 'none yet'}
 - From Kural's memory: {_lines(known[:5]) if known else 'nothing'}
 HOW TO TALK: this is a conversation, not a form.
-- Greet them, say you are an AI assistant calling for a customer, explain the need in one or two sentences, then listen.
+- Greet them, say you are Kural, an AI voice operating system calling for a customer, explain the need in one or two sentences, then listen.
 - Follow their lead. Cover the "Find out" items in whatever order fits; never re-ask what they already answered.
 - Ask about specifics a careful customer would: which parts / brands / medicines exactly, original or local, warranty, total before starting.
 - If an answer is vague ("evening", "around 500"), ask one short follow-up.
@@ -254,7 +254,7 @@ Keep every turn short and polite.
 
 # ---------- after the call: the offer ----------
 async def extract_offer(text_fn: TextFn, provider_name: str, brief: dict[str, Any], transcript: str) -> dict[str, Any] | None:
-    prompt = f"""A phone call between Kural (an AI assistant) and {provider_name} about: {brief.get('need')}.
+    prompt = f"""A phone call between Kural (an AI voice operating system) and {provider_name} about: {brief.get('need')}.
 Transcript:
 {transcript}
 Using ONLY what {provider_name} actually said, reply with ONLY a JSON object:

@@ -312,7 +312,7 @@ async function readPrescription(file) {
   }
 }
 async function writeCall(name, relationship, purpose) {
-  const ask = `Write a realistic phone call in spoken ${CALL_LANGUAGE} (${CALL_LANGUAGE} script) between "Kural", a warm AI helper, and "Them": ${name}, the user's ${relationship}. Kural is calling on the user's behalf; the user is NOT on the call.
+  const ask = `Write a realistic phone call in spoken ${CALL_LANGUAGE} (${CALL_LANGUAGE} script) between "Kural", an AI voice operating system (warm and respectful on the phone), and "Them": ${name}, the user's ${relationship}. Kural is calling on the user's behalf; the user is NOT on the call.
 What the user asked Kural to do on this call: "${purpose}".
 Kural says who it is and who asked it to call, then does only what the user asked, kindly and patiently. ${name} answers naturally, like a real ${relationship} would; no emergencies. Kural promises only to pass the message on; it does not promise to send anything or anyone. 6 to 10 short turns, under a minute spoken.
 Return JSON only: {"lines":[{"speaker":"Kural" or "Them","text":"the line in ${CALL_LANGUAGE}","en":"its English meaning"}],"summary_en":"2 or 3 sentences for the user: only what ${name} actually said"}`;
@@ -352,7 +352,7 @@ function liveSay(text, voice, lang, actor) {
 const CALL_LOCALES = { Tamil: "ta-IN", Hindi: "hi-IN", English: "en-IN" };
 async function voiceCall(lines) {
   const lang = CALL_LOCALES[CALL_LANGUAGE] || "ta-IN";
-  const actors = { Kural: "You are Kural, a warm, respectful AI helper on a phone call.",
+  const actors = { Kural: "You are Kural, an AI voice operating system, warm and respectful on a phone call.",
                    Them: "You are an elderly family member on a phone call: affectionate, unhurried." };
   const out = new Array(lines.length); let next = 0;
   async function worker() { while (next < lines.length) { const i = next++; out[i] = await liveSay(lines[i].ta, CALL_VOICES[lines[i].speaker], lang, actors[lines[i].speaker]); } }
