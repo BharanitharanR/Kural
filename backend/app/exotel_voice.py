@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import base64
 import json
+import re
 import logging
 import os
 import struct
@@ -228,6 +229,9 @@ class ExotelVoiceAdapter:
             import time as _time
             call_started = _time.monotonic()
             last_speech = {"at": _time.monotonic()}
+            # A goodbye from either side lets the call end after a short pause; a long quiet first gets a nudge.
+            call_state = {"goodbye": False, "nudged": False}
+            _bye = re.compile(r"\b(bye|goodbye|good bye|take care|thank you,? bye)\b|போயிட்டு வா|வச்சிடறேன்|வைக்கிறேன்|अलविदा|नमस्ते,? बाद में", re.I)
 
             async def exotel_to_gemini() -> None:
                 while True:
@@ -279,7 +283,10 @@ class ExotelVoiceAdapter:
                     for key in ("inputTranscription", "outputTranscription"):
                         if content.get(key, {}).get("text"):
                             last_speech["at"] = _time.monotonic()
+                            call_state["nudged"] = False
                             text = content[key]["text"]
+                            if _bye.search(text):
+                                call_state["goodbye"] = True
                             logger.info("gemini %s: %s", key, text)
                             if transcript_sink:
                                 speaker = "person" if key == "inputTranscription" else "kural"
@@ -317,14 +324,31 @@ class ExotelVoiceAdapter:
                         pacer.put(tail)
 
             async def hang_up_when_done() -> None:
-                quiet_s = float(os.getenv("CALL_HANGUP_SILENCE_S", "20"))
+                # Never cut a live conversation: after NUDGE_S of quiet Kural is asked to answer or check the person
+                # is still there; it hangs up only after HANGUP_S of quiet, or a few seconds after a goodbye.
+                nudge_s = float(os.getenv("CALL_NUDGE_SILENCE_S", "12"))
+                quiet_s = float(os.getenv("CALL_HANGUP_SILENCE_S", "45"))
+                bye_s = float(os.getenv("CALL_GOODBYE_SILENCE_S", "5"))
                 max_s = float(os.getenv("CALL_MAX_SECONDS", "240"))
                 while True:
                     await asyncio.sleep(1)
                     now = _time.monotonic()
+                    quiet = now - last_speech["at"]
                     reason = None
-                    if now - last_speech["at"] > quiet_s and pacer.idle():
+                    if call_state["goodbye"] and quiet > bye_s and pacer.idle():
+                        reason = f"goodbye, then {bye_s:.0f}s quiet"
+                    elif quiet > quiet_s and pacer.idle():
                         reason = f"no speech for {quiet_s:.0f}s"
+                    elif quiet > nudge_s and pacer.idle() and not call_state["nudged"] and not call_state["goodbye"]:
+                        call_state["nudged"] = True
+                        logger.info("line quiet for %.0fs: nudging Kural", quiet)
+                        try:
+                            await gemini.send(json.dumps({"clientContent": {"turns": [{"role": "user", "parts": [{"text": (
+                                "[The line has been quiet. If the person asked you something (for example to speak another "
+                                "language), answer it now in that language. Otherwise ask once, briefly and kindly, whether "
+                                "they can hear you.]")}]}], "turnComplete": True}}))
+                        except Exception:
+                            pass
                     elif now - call_started > max_s:
                         reason = f"call longer than {max_s:.0f}s"
                     if reason:
